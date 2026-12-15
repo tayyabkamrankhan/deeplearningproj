@@ -1,0 +1,8 @@
+# Assignment 03: EnvAug + Jensen-Shannon consistency loss. Everything else inherited.
+base: baseline_resnet50.yaml
+name: improved_resnet50
+improvement:
+  env_augment: true
+  env_p: 0.8
+  max_ops: 3
+  jsd_weight: 12.0

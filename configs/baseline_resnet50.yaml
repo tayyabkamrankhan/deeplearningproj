@@ -1,0 +1,48 @@
+# Assignment 02 baseline (reproduction of Venkateswara & Padmanabhan, 2025).
+# ResNet-50 at 224x224 is the configuration that fits a free Colab/Kaggle T4 for
+# all three runs; baseline_resnet152.yaml switches to the paper's final backbone.
+name: baseline_resnet50
+data:
+  num_classes: 82          # paper uses 82 IP102 classes (list unpublished -> 82 largest)
+  class_list: null         # optional explicit list of IP102 class ids (0-based)
+  split_seed: 42
+  test_frac: 0.30          # paper: 70/30
+  val_frac: 0.10           # of the training part, for early stopping only
+  max_per_class: 1000      # majority classes capped at 1,000
+  min_per_class: 500       # minority classes topped up to 500 with the autoencoder
+autoencoder:
+  latent_dim: 256
+  epochs: 50               # paper
+  batch_size: 32           # paper
+  lr: 0.001                # paper
+  refine_steps: 30         # VGG19 feature-matching steps per synthetic batch
+  refine_lr: 0.01
+  latent_noise: 0.1
+model:
+  arch: resnet50
+  pretrained: true
+  head_hidden: 512
+  dropout1: 0.5
+  dropout2: 0.3
+train:
+  seed: 0
+  batch_size: 50
+  accum_steps: 2           # effective batch 100 (paper)
+  lr_head: 0.001           # paper lr
+  lr_backbone: 0.0001
+  weight_decay: 0.0
+  max_epochs: 20
+  patience: 4              # early stopping on validation loss
+  lr_patience: 2           # ReduceLROnPlateau
+  lr_factor: 0.1
+  amp: true
+  num_workers: 2
+improvement:
+  env_augment: false
+  env_p: 0.8
+  max_ops: 3
+  jsd_weight: 0.0
+eval:
+  env_test_subset: 5000    # stratified test subset for the IP102-Env benchmark
+  env_val_subset: 2000     # unlabeled images used by AdaBN
+  env_seed: 123

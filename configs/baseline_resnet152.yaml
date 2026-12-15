@@ -1,0 +1,4 @@
+base: baseline_resnet50.yaml
+name: baseline_resnet152
+model:
+  arch: resnet152

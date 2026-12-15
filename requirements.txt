@@ -1,6 +1,10 @@
-torch
-torchvision
-matplotlib
-scikit-learn
+torch>=2.3
+torchvision>=0.18
+opencv-python-headless
 numpy
 pandas
+scikit-learn
+scipy
+matplotlib
+pyyaml
+tabulate

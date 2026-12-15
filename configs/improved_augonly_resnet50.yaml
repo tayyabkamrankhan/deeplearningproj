@@ -1,0 +1,8 @@
+# Assignment 03 ablation: EnvAug without the consistency loss.
+base: baseline_resnet50.yaml
+name: improved_augonly_resnet50
+improvement:
+  env_augment: true
+  env_p: 0.8
+  max_ops: 3
+  jsd_weight: 0.0

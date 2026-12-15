@@ -1,0 +1,4 @@
+base: improved_augonly_resnet50.yaml
+name: improved_augonly_resnet152
+model:
+  arch: resnet152

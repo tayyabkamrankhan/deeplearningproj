@@ -1,0 +1,4 @@
+base: improved_resnet50.yaml
+name: improved_resnet152
+model:
+  arch: resnet152
