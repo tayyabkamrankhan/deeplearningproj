@@ -1,5 +1,8 @@
 # IP102 pest classification: baseline reproduction (A02) and environmental robustness (A03)
 
+> **Digital Image Processing Lab (CEN 444) semester project:** see [`dip_project/`](dip_project/), a classical
+> OpenCV pipeline for pest localisation and classification on IP102, with its report and demo.
+
 Deep Learning, BSCS 7A, Bahria University Islamabad. Muhammad Tayyab Kamran (01-134232-253).
 
 * **Assignment 02** reproduces Venkateswara & Padmanabhan (2025), *Deep learning based agricultural pest

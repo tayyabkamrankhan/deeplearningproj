@@ -1,0 +1,482 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{mathptmx}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,multirow,longtable}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\setlist{nosep,leftmargin=1.4em}
+\titleformat{\section}{\large\bfseries\color[HTML]{1F3B73}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\input{tables.tex}
+\newcommand{\repo}{\url{https://github.com/tayyabkamrankhan/deeplearningproj/tree/dip-project/dip_project}}
+
+\begin{document}
+
+%======================================================================
+\begin{titlepage}
+\centering
+{\large BAHRIA UNIVERSITY, ISLAMABAD (H-11 CAMPUS)\\Department of Computer Science\par}
+\vspace{0.6cm}
+{\normalsize CEN 444: Digital Image Processing Lab --- Semester Project (CCP)\par}
+\vspace{1.6cm}
+{\LARGE\bfseries PestSeg-DIP: A Classical Image-Processing Pipeline for Localising and Classifying Insect Pests in Field Photographs\par}
+\vspace{0.5cm}
+{\large Evaluated on the IP102 insect pest benchmark\par}
+\vspace{1.4cm}
+\begin{tabular}{ll}
+\toprule
+Semester & Fall 2026\\
+Class & BSCS 7th Semester (Section A)\\
+Course & CEN 444 Digital Image Processing Lab\\
+Instructor & Mr. Ihtisham Ullah\\
+\midrule
+Team member & Muhammad Tayyab Kamran --- 01-134232-253\\
+Team member & [Name] --- [Enrollment ID]\\
+Team member & [Name] --- [Enrollment ID]\\
+\midrule
+GitHub repository & \parbox[t]{9.5cm}{\small\repo}\\
+\bottomrule
+\end{tabular}
+\vspace{1.2cm}
+
+\begin{minipage}{0.88\textwidth}
+\textbf{Abstract.}
+Farmers and extension workers photograph pests on leaves, stems and soil, and these photos are noisy, cluttered and unevenly lit. We built a modular, fully classical pipeline that finds the pest in such a photo and names it, using no deep learning. The pipeline denoises the image (bilateral filter), adaptively enhances it (CLAHE on the CIELAB L channel when the image is dark or flat), and builds a pest-likelihood map. The map is the colour distance to a k-means background model learnt from the image border, smoothed and weighted by a centre prior. We threshold the map with Otsu's method, clean it with opening, closing, hole filling and score-weighted component selection, and refine it with GrabCut. Colour (HSV histograms), texture (LBP), shape (HOG, Hu moments) and geometry features of the whole image and the segmented region feed an RBF support-vector machine. On 500 unseen IP102 test images from 10 classes, the pipeline localises the pest with a mean box IoU of \SegIoU{} (Dice \SegDice; \SegPR\% of boxes at IoU $\geq 0.5$). That beats grey-level Otsu, Canny, vegetation-index and fixed centre-box baselines. Ten-class accuracy is \ClsAcc\% (chance 10\%). We report PSNR, SSIM and MSE for the filters and run parameter-sensitivity sweeps. We also test seven stress conditions: low light, motion blur, noise, occlusion, rotation, small scale and clutter. Small pests and cluttered backgrounds are the main failure modes.
+\end{minipage}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Title and Abstract}
+The title, university, semester, class, course, instructor, team members and public repository link appear on the cover page, together with the abstract. The repository contains all code, sample input and output images, result files, a requirements file, a README with run instructions and this report:\\ \repo.
+
+%======================================================================
+\section{Problem Statement and Dataset Description}
+\subsection{Real-world motivation}
+Insect pests cause large crop losses, and early identification lets a farmer choose the right control measure before the damage spreads. In Pakistan, as elsewhere, the most common record of an infestation is a phone photograph. These photos are hard to process automatically. The pest often fills only part of the frame and sits on a leaf, stem, cob or soil with a similar colour. Lighting ranges from harsh sun to shade. Many images carry watermarks, and some are blurred or noisy. A useful tool must first \emph{find} the pest (so that a cropped, cleaner view can be stored, counted or classified) and then \emph{name} it.
+
+\textbf{Problem.} Given a single RGB field photograph containing one insect pest, (i) segment the pest and return its bounding box, and (ii) assign it to one of 10 pest classes, using classical image-processing techniques only.
+
+\subsection{Why this is a Complex Computing Problem}
+\begin{tabularx}{\textwidth}{@{}p{3.3cm}X@{}}
+\toprule
+CCP attribute & How the project meets it\\
+\midrule
+Depth of knowledge & Spatial filtering (Gaussian, median, bilateral), histogram processing (HE, CLAHE), colour models (RGB, HSV, CIELAB), clustering, Otsu/adaptive thresholding, morphology, graph-cut segmentation, texture/shape descriptors and an SVM, each formulated mathematically in Sections 4--6.\\
+Conflicting requirements & Noise suppression vs.\ edge preservation (Table~\ref{tab:denoise}); CLAHE helps dark images but amplifies background texture in normal ones (Section 8); GrabCut adds accuracy but costs about 15$\times$ the runtime (Table~\ref{tab:seg}); larger structuring elements remove clutter but erase legs and antennae (Figure~\ref{fig:sens}c).\\
+Depth of analysis & PSNR, SSIM, MSE and an edge-correlation measure for filters; IoU, Dice and precision/recall at three IoU thresholds for localisation; accuracy, macro precision/recall/F1 and a confusion matrix for classification; per-stage runtime; 60+ parameter settings.\\
+Familiarity of issues & Real field photographs, not textbook images: varying resolution (87 to 5,472 px), watermarks, cluttered backgrounds, camouflaged green pests, plus synthetic low light, blur, noise, occlusion, rotation and scale tests.\\
+Interdependence & Segmentation quality directly controls the region the classifier sees: the same features score \ClsWhole\% on the whole image, \ClsAcc\% with our segmented region added and \ClsGT\% with a perfect (ground-truth) region (Table~\ref{tab:cls}).\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Dataset}
+\textbf{Source.} IP102 (Wu \emph{et al.}, CVPR 2019) is a public benchmark of 75,222 field images of 102 pest species; 18,976 of them have bounding-box annotations. We use this detection subset as distributed in YOLO format (one text line \texttt{class cx cy w h}, normalised to $[0,1]$), mirrored at \url{https://github.com/phtrungagu321o/yolov5_ip102}, which keeps IP102's own train/test partition (15,178 / 3,798 images).
+
+\textbf{Subset used.} To keep every experiment runnable on a lab PC, we selected the 10 classes with the most single-pest images and sampled, with seed 0, 150 training and 50 test images per class from the official partitions: \textbf{1,500 training and 500 test images}. The classes are aphids, beet army worm, blister beetle, cicadellidae, corn borer, legume blister beetle, locustoidea, miridae, mole cricket and prodenia litura. Only images with exactly one annotated pest were used, so that box IoU is well defined. The exact file list is fixed in \texttt{manifest.csv}, and \texttt{prepare\_data.py} downloads only those 2,000 images.
+
+\textbf{Image characteristics.} All images are 8-bit, 3-channel colour JPEGs (0.2\% are effectively grey). Width ranges from 107 to 5,472 px (median $500\times375$). The pest box covers a median 39\% of the frame (5th--95th percentile: 15\%--75\%). Mean CIELAB lightness is 148.5/255, and 7.9\% of images are dark (mean $L<90$). Typical challenges are leaf-green pests on green leaves, soil-coloured pests on soil, specular highlights, shadows and burned-in watermarks.
+
+\textbf{Splits and tuning protocol.} All design choices and default parameters were selected on \emph{training} images (every 10th training image, 150 images). The 500 test images were used only for the final numbers. The SVM's $C$ and $\gamma$ were chosen by 5-fold cross-validation on the training set.
+
+%======================================================================
+\section{Proposed System Pipeline (Block Diagram)}
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 5mm,
+  blk/.style={draw, rounded corners=2pt, fill=blue!6, align=center, font=\small, minimum height=11mm, text width=26mm},
+  blk2/.style={blk, fill=orange!10},
+  blk3/.style={blk, fill=green!8},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}]
+\node[blk] (a) {\textbf{1. Acquisition}\\resize to 400 px};
+\node[blk, right=of a] (b) {\textbf{2. Denoise}\\bilateral $d{=}5$};
+\node[blk, right=of b] (c) {\textbf{3. Enhance}\\CLAHE on $L$ (auto)};
+\node[blk, right=of c] (d) {\textbf{4. Foreground map}\\LAB distance to border k-means};
+\node[blk2, below=8mm of d] (e) {\textbf{5. Threshold}\\Gaussian smooth + Otsu};
+\node[blk2, left=of e] (f) {\textbf{6. Morphology}\\open 5, close 9, fill, select};
+\node[blk2, left=of f] (g) {\textbf{7. GrabCut}\\3 iterations, mask-seeded};
+\node[blk2, left=of g] (h) {\textbf{Output A}\\pest mask + box};
+\node[blk3, below=8mm of h] (i) {\textbf{8. Features}\\HSV hist, LBP, HOG, Hu, geometry};
+\node[blk3, right=of i] (j) {\textbf{Descriptor}\\[whole image $\Vert$ ROI]};
+\node[blk3, right=of j] (k) {\textbf{9. Classifier}\\RBF-SVM, 5-fold CV};
+\node[blk3, right=of k] (l) {\textbf{Output B}\\pest class + top-3};
+\draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+\draw[arr] (e)--(f); \draw[arr] (f)--(g); \draw[arr] (g)--(h); \draw[arr] (h)--(i);
+\draw[arr] (i)--(j); \draw[arr] (j)--(k); \draw[arr] (k)--(l);
+\draw[arr, dashed, gray] (a.south) to[out=-90,in=150] node[pos=0.25, left, font=\scriptsize]{whole image} (j.north west);
+\begin{scope}[on background layer]
+\node[draw=blue!40, dashed, rounded corners, fit=(a)(d), inner sep=2.5mm, label={[font=\scriptsize]above:pre-processing and enhancement}] {};
+\node[draw=orange!60, dashed, rounded corners, fit=(e)(h), inner sep=2.5mm, label={[font=\scriptsize]below:segmentation and post-processing}] {};
+\node[draw=green!50!black, dashed, rounded corners, fit=(i)(l), inner sep=2.5mm, label={[font=\scriptsize]below:feature extraction and classification}] {};
+\end{scope}
+\end{tikzpicture}
+\caption{End-to-end PestSeg-DIP pipeline. Every box is one function in \texttt{pipeline.py}; all parameters live in a single \texttt{CFG} dictionary.}
+\label{fig:block}
+\end{figure}
+
+\textbf{Data flow.} Stage 1 converts any input (JPEG, any size) to a BGR \texttt{uint8} image with its longest side at most 400 px, which fixes the scale of all later kernels. Stages 2--3 output an image of the same size with less noise and normalised contrast. Stage 4 turns it into a single-channel \texttt{float32} map $S(x,y)\in[0,1]$, the likelihood that a pixel belongs to the pest. Stage 5 binarises $S$; stage 6 removes specks, closes gaps, fills holes and keeps the pest component(s); stage 7 uses this mask as the seed of a GrabCut energy minimisation on the colour image and outputs the final mask, whose bounding rectangle is the localisation result. Stage 8 computes the same feature set twice, once on the whole image and once on the masked region inside the box; the concatenation is classified by the SVM (stage 9). Each stage depends on the previous one: a poor background model in stage 4 cannot be repaired by morphology, and a box that misses the pest gives the classifier the wrong region (Section~7.3).
+
+%======================================================================
+\section{Image Pre-processing and Enhancement}
+\subsection{Resizing}
+Images are downscaled with area interpolation (\texttt{INTER\_AREA}, which averages source pixels and avoids aliasing) so that $\max(h,w)\le 400$. Kernel sizes below are therefore in pixels of a $\le400$-px image.
+
+\subsection{Noise reduction}
+\textbf{Gaussian filter.} $g(x,y)=\sum_{s,t} w(s,t)\,f(x+s,y+t)$ with $w(s,t)=\frac{1}{2\pi\sigma^2}e^{-(s^2+t^2)/2\sigma^2}$, normalised to sum 1. For $k=3$ and $\sigma\approx0.8$ the kernel is approximately
+$\frac{1}{16}\begin{bmatrix}1&2&1\\2&4&2\\1&2&1\end{bmatrix}$. It removes Gaussian noise but blurs edges equally in all directions.
+
+\textbf{Median filter.} $g(x,y)=\operatorname{median}\{f(x+s,y+t): (s,t)\in W_k\}$. A non-linear order statistic, which ignores outliers, so it is the right tool for impulse (salt-and-pepper) noise.
+
+\textbf{Bilateral filter.}
+\[
+g(\mathbf p)=\frac{1}{W_{\mathbf p}}\sum_{\mathbf q\in\Omega}\exp\!\Big(-\frac{\|\mathbf p-\mathbf q\|^2}{2\sigma_s^2}\Big)\exp\!\Big(-\frac{\|f(\mathbf p)-f(\mathbf q)\|^2}{2\sigma_r^2}\Big)f(\mathbf q).
+\]
+The second (range) term gives almost zero weight to neighbours of a very different colour, so pixels on the other side of an edge are not averaged in. The filter smooths flat regions and keeps edges. We use $d=5$, $\sigma_s=\sigma_r=50$.
+
+\textbf{Measured trade-off (Table~\ref{tab:denoise}).} We added Gaussian noise ($\sigma=20$) and 5\% salt-and-pepper noise to 50 test images and compared each filter output with the clean image. With Gaussian noise, the bilateral filter gives the highest PSNR at $d=9$ (29.37\,dB) and keeps the most edges (edge correlation 0.915). Gaussian smoothing gives higher SSIM but blurs edges more as the kernel grows (0.868$\rightarrow$0.733). With salt-and-pepper noise, the bilateral filter does nothing useful (PSNR stays at 17.9\,dB, because an impulse pixel has a very different value and is given zero range weight), while a $3\times3$ median raises PSNR from 17.91 to 32.62\,dB. Larger kernels always lose detail. Runtime also matters: OpenCV's median filter jumps from 0.8 to 10.9\,ms per image beyond $k=5$, and the bilateral filter grows from 1.6\,ms ($d=5$) to 10.0\,ms ($d=9$). We chose the bilateral filter with $d=5$ as the default because field photos mostly contain mild sensor and JPEG noise, not impulse noise, and because it is fast. The noise term in the pipeline is one switch (\texttt{denoise=median}) when impulse noise is expected.
+
+\begin{table}[H]
+\centering\small
+\caption{E1: denoising quality against the clean image (mean of 50 test images). Edge corr.\ = correlation of Sobel gradient magnitudes with the clean image (1 = all edges kept).}
+\label{tab:denoise}
+\begin{tabular}{llrrrrr}
+\toprule
+Noise & Filter & PSNR (dB) & SSIM & MSE & Edge corr. & ms\\
+\midrule
+\TabDenoise
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../results/figures/e1_denoise.png}
+\caption{PSNR against kernel size. Bilateral wins on Gaussian noise; median wins on impulse noise; every filter degrades as the kernel grows.}
+\end{figure}
+
+\subsection{Contrast enhancement}
+\textbf{Histogram equalisation (HE).} With normalised histogram $p_r(r_k)=n_k/MN$, the mapping
+\[ s_k=(L-1)\sum_{j=0}^{k}p_r(r_j) \]
+spreads intensities over the full range. Applied globally, it also stretches noise and background texture.
+
+\textbf{CLAHE} divides the image into $8\times8$ tiles, equalises each tile with its histogram clipped at \texttt{clip}$\times$ the mean bin height (excess counts are redistributed evenly), and bilinearly interpolates between tiles. Clipping limits the slope of the mapping and hence noise amplification.
+
+\textbf{Colour handling.} Equalising R, G and B separately shifts hues. We convert to CIELAB, which separates lightness $L^*$ from the chromatic axes $a^*$ (green--red) and $b^*$ (blue--yellow), apply HE or CLAHE to $L^*$ only, and convert back. OpenCV computes $L^*=116\,f(Y/Y_n)-16$ with $f(t)=t^{1/3}$ for $t>0.008856$ (from linear RGB via the $XYZ$ transform) and rescales it to $[0,255]$.
+
+\textbf{Adaptive (``auto'') mode.} CLAHE helped dark images in our pilot runs but lowered segmentation accuracy on well-lit ones, because it amplifies soil and leaf texture that then competes with the pest in the foreground map. The default therefore applies CLAHE ($\text{clip}=2$, $8\times8$ tiles) only when mean $L<90$ or std$(L)<40$. Section~8 shows the effect is small either way.
+
+\textbf{E2: recovery of synthetically darkened images.} We darkened 50 test images with $I_{\text{dark}}=0.5\,I^{2.2}$ and compared enhanced outputs with the originals (Table~\ref{tab:enh}). Inverse gamma scores best on PSNR and SSIM, as expected, since it is almost the exact inverse of the darkening, so this is an optimistic case for it. Among methods that do not know the degradation, global HE gives the higher PSNR (14.65 vs.\ 11.24\,dB for CLAHE with clip 2) by stretching the whole lightness range (std of $L$ 74.5). CLAHE with clip 3--4 reaches similar SSIM (0.626--0.629 vs.\ 0.620) with far less contrast amplification (std of $L$ 45--49). Raising the clip limit increases contrast and SSIM monotonically.
+
+\begin{table}[H]
+\centering\small
+\caption{E2: enhancement of darkened images against the original (mean of 50 test images).}
+\label{tab:enh}
+\begin{tabular}{lrrrr}
+\toprule
+Method & PSNR (dB) & SSIM & MSE & std of $L$\\
+\midrule
+\TabEnhance
+\bottomrule
+\end{tabular}
+\end{table}
+
+%======================================================================
+\section{Segmentation and Morphological Processing}
+\subsection{Pest-likelihood (foreground) map}
+Pests are photographed on purpose, so the image border is mostly background (leaf, soil, sky, hand). We exploit this instead of assuming any particular background colour.
+\begin{enumerate}
+\item Convert the enhanced image to a colour space $\mathcal C$ (default CIELAB, where Euclidean distance roughly follows perceived colour difference; for HSV, hue is embedded as $(S\cos H,\,S\sin H)$ so that red near $0^\circ$ and $180^\circ$ stays close).
+\item Take a border strip 8\% of the shorter side wide and cluster its pixels with k-means ($k=3$, k-means++ initialisation), giving background colours $\mathbf c_1,\mathbf c_2,\mathbf c_3$. Three clusters cover a typical leaf/shadow/soil mix.
+\item Score each pixel by its distance to the nearest background colour, normalised by the 99.5th percentile: $D(\mathbf p)=\min_j\|\mathcal C(\mathbf p)-\mathbf c_j\|_2 / P_{99.5}$, clipped to $[0,1]$.
+\item Multiply by a soft centre prior $\pi(\mathbf p)=(1-\lambda)+\lambda\exp(-r^2/0.8)$, where $r$ is the normalised distance from the image centre and $\lambda=0.6$.
+\item Smooth with a $15\times15$ Gaussian so that the pest's internal texture becomes one blob: $S=G_{15}*(D\cdot\pi)$.
+\end{enumerate}
+We also implemented a vegetation index, Excess Green $\text{ExG}=2g-r-b$ on chromaticity-normalised channels, to subtract leaf pixels. It hurt on training images (green aphids and leafhoppers were suppressed along with the leaves) and is off by default (\texttt{exg\_weight=0}); as a stand-alone segmenter it is the weakest baseline in Table~\ref{tab:seg}.
+
+\subsection{Thresholding}
+\textbf{Otsu (default).} For threshold $t$ splitting the 256-bin histogram of $S$ into classes with probabilities $\omega_0,\omega_1$ and means $\mu_0,\mu_1$, Otsu picks
+$t^*=\arg\max_t\ \sigma_B^2(t)=\omega_0(t)\,\omega_1(t)\,[\mu_0(t)-\mu_1(t)]^2$,
+the threshold that maximises between-class variance. It adapts to every image, which matters because the absolute contrast between pest and background varies a lot. A \texttt{otsu\_scale} factor multiplies $t^*$ for experiments.
+
+\textbf{Global fixed.} $B(\mathbf p)=[S(\mathbf p)>T]$ with one $T$ for all images.
+
+\textbf{Adaptive Gaussian.} $T(\mathbf p)$ is the Gaussian-weighted mean of $S$ in a $b\times b$ block minus a constant $C$. Because this alone marks texture everywhere, we also require $S(\mathbf p)>\bar S$.
+
+Section~8 shows Otsu is the best of the three; a global threshold is competitive only in a narrow band ($T=0.2$--$0.3$) and collapses above it.
+
+\subsection{Edge detection (baseline and analysis)}
+For comparison we implemented an edge-based segmenter: Canny (Gaussian $5\times5$, Sobel gradients $G_x=\begin{bmatrix}-1&0&1\\-2&0&2\\-1&0&1\end{bmatrix}$, $G_y=G_x^{T}$, non-maximum suppression, hysteresis thresholds 50/150), followed by closing with a $15\times15$ ellipse and largest-component selection. Sobel magnitudes $\sqrt{G_x^2+G_y^2}$ are also used in Table~\ref{tab:denoise} to measure edge preservation. Edges alone do not separate pest from background in cluttered scenes, because leaf veins and soil grains produce as many edges as the pest (Table~\ref{tab:seg}).
+
+\subsection{Morphological post-processing}
+With structuring element $B$: erosion $A\ominus B=\{z: B_z\subseteq A\}$, dilation $A\oplus B=\{z: \hat B_z\cap A\neq\emptyset\}$, opening $A\circ B=(A\ominus B)\oplus B$, closing $A\bullet B=(A\oplus B)\ominus B$.
+\begin{enumerate}
+\item \textbf{Opening} with a $5\times5$ ellipse removes specks smaller than the element (isolated soil grains, watermark letters).
+\item \textbf{Closing} with a $9\times9$ ellipse joins body parts separated by thin dark gaps (wing edges, segment boundaries).
+\item \textbf{Hole filling}: flood-fill the background from the corner and OR the inverse with the mask.
+\item \textbf{Component selection}: label 8-connected components; drop those below 0.5\% of the image; keep the component with the largest \emph{score mass} $\sum_{\mathbf p\in c} S(\mathbf p)$, plus any other component with at least 25\% of that mass. Score mass prefers a confident blob over a large faint one, and merging keeps legs or wings that broke off the body.
+\end{enumerate}
+An elliptical element is used because insects have rounded outlines; a square element of the same size removes more of the thin appendages (Figure~\ref{fig:sens}c).
+
+\subsection{GrabCut refinement}
+GrabCut models foreground and background colours as two 5-component Gaussian mixtures and minimises the energy
+$E(\alpha)=\sum_{\mathbf p}-\log p(\mathbf z_{\mathbf p}\mid\alpha_{\mathbf p})+\gamma\sum_{(\mathbf p,\mathbf q)}[\alpha_{\mathbf p}\neq\alpha_{\mathbf q}]\,e^{-\beta\|\mathbf z_{\mathbf p}-\mathbf z_{\mathbf q}\|^2}$
+by graph cut, iterating with GMM re-estimation. We seed it with the morphological mask: an eroded core (7$\times$7) as definite foreground, the mask as probable foreground, a band of 15\% around its box as probable background, and everything else as definite background. Three iterations are used. If GrabCut collapses to under 25\% of the seed area, the seed is kept.
+
+%======================================================================
+\section{Feature Extraction and Core Analysis Logic}
+The region of interest (ROI) is the final box, resized to $96\times96$; the mask restricts colour and texture statistics to pest pixels.
+
+\begin{tabularx}{\textwidth}{@{}p{3.1cm}p{1.2cm}X@{}}
+\toprule
+Feature & Dim. & Definition and rationale\\
+\midrule
+HSV colour histogram & 34 & Hue (18 bins over $0$--$180$), saturation (8) and value (8) histograms of masked pixels, each L1-normalised. Hue separates orange aphids from green leafhoppers and brown crickets, and HSV is less sensitive to brightness than RGB.\\
+Uniform LBP texture & 18 & $\text{LBP}_{P,R}(\mathbf p)=\sum_{i=0}^{P-1}s(g_i-g_c)2^i$ with $s(x)=[x\geq0]$, $P=16$, $R=2$, mapped to the $P+2$ rotation-invariant uniform patterns. Captures wing scales, hairs and spots; invariant to monotonic grey-level changes.\\
+HOG & 900 & Gradient orientations (9 bins, unsigned) in $16\times16$ cells, $2\times2$-cell blocks with L2-Hys normalisation. Describes body outline, antennae and leg directions.\\
+Hu moments & 7 & Seven invariants of the normalised central moments $\eta_{pq}=\mu_{pq}/\mu_{00}^{1+(p+q)/2}$ of the mask, log-scaled ($-\text{sign}(h)\log_{10}|h|$). Invariant to translation, scale and rotation.\\
+Geometry & 5 & Mask fill ratio (extent), solidity (area/convex-hull area), box aspect ratio, ellipse eccentricity, box area relative to image.\\
+\bottomrule
+\end{tabularx}
+
+\textbf{Descriptor.} The same 964-D vector is computed on the whole image (context: host plant, background) and on the segmented ROI (the pest itself), giving a 1,928-D descriptor.
+
+\textbf{Classifier.} Features are standardised (zero mean, unit variance per dimension, fitted on training data only) and classified by a one-vs-one RBF support-vector machine, $f(\mathbf x)=\operatorname{sign}\big(\sum_i\alpha_iy_i\exp(-\gamma\|\mathbf x_i-\mathbf x\|^2)+b\big)$, with balanced class weights. $C\in\{1,10,100\}$ and $\gamma\in\{\text{scale},\,0.3/d\}$ were chosen by stratified 5-fold cross-validation on the 1,500 training images (best: $C=10$, $\gamma=\text{scale}=1/(d\,\text{Var}(X))$). The demo prints the top-3 classes by decision value.
+
+%======================================================================
+\section{Experimental Results and Stage-by-Stage Visuals}
+\subsection{Stage-by-stage outputs}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../results/figures/stages.png}
+\caption{Original $\rightarrow$ denoised/enhanced $\rightarrow$ foreground score $\rightarrow$ Otsu mask $\rightarrow$ morphology $\rightarrow$ GrabCut mask (red) with predicted box (blue) and ground truth (green), for unseen test images. Rows 1--4: successes on soil, leaves, a plain background and a watermarked image. Row 5: the worst test image (IoU 0.03), a colony of many aphids where the annotation marks one insect but the pipeline segments the whole colony.}
+\label{fig:stages}
+\end{figure}
+
+\subsection{Localisation (E3)}
+Each method returns one box per image; IoU is computed against the annotated box. With one prediction and one ground truth per image, precision and recall at an IoU threshold are equal (a box is either a true positive or both a false positive and a false negative), so we report them as one ``P/R'' value. Dice is $2\,\text{IoU}/(1+\text{IoU})$.
+
+\begin{table}[H]
+\centering\small
+\caption{E3: pest localisation on the 500 test images.}
+\label{tab:seg}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Method & mean IoU & median IoU & Dice & P/R@0.3 & P/R@0.5 & P/R@0.7 & ms/img\\
+\midrule
+\TabSeg
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../results/figures/e3_segmentation.png}
+\caption{Left: mean IoU of every method. Right: IoU distribution of the full pipeline against the centre-box baseline.}
+\end{figure}
+
+The full pipeline reaches mean IoU \SegIoU{} and localises \SegPR\% of pests at IoU$\geq0.5$. The strongest baseline is not an image-processing method: a fixed box covering the central 50\% of the frame scores \CentreIoU, because IP102 photos are framed around the pest. Its IoUs are bunched around 0.5 and it almost never exceeds 0.7 (6.2\%), while our pipeline produces tight boxes (33.8\% above 0.7) and beats it on 63\% of images. Grey-level Otsu fails on colourful scenes where pest and background have similar brightness; Canny responds to every texture; the green-threshold segmenter fails on green pests and on non-leaf backgrounds. GrabCut adds +0.022 IoU and +4 points P/R@0.5 over the morphology output, at about 15$\times$ the runtime (Table~\ref{tab:rt}).
+
+\subsection{Classification (E4)}
+\begin{table}[H]
+\centering\small
+\caption{E4: 10-class classification on 500 test images (SVM on the same feature set; \% values). ``Oracle'' rows use the annotated box instead of our segmentation and are an upper bound, not a usable system.}
+\label{tab:cls}
+\begin{tabular}{lrrrrr}
+\toprule
+Region(s) described & Accuracy & Macro P & Macro R & Macro F1 & 5-fold CV acc.\\
+\midrule
+\TabCls
+\bottomrule
+\end{tabular}
+\end{table}
+
+The final system classifies \ClsAcc\% of test images correctly (macro F1 \ClsF\%; chance is 10\%). The rows show the interdependence of stages directly: the ROI alone is no better than the whole image, because about a third of boxes are imperfect, but adding it to the whole-image features gains 5.6 points. Replacing our segmentation with the ground-truth box would add a further 4.4 points, which is the cost of segmentation errors.
+
+\begin{minipage}[t]{0.48\textwidth}
+\centering\small
+\captionof{table}{Feature-group ablation (final descriptor, both halves; accuracy \%).}
+\label{tab:abl}
+\begin{tabular}{lrr}
+\toprule
+Features & dim/half & Acc.\\
+\midrule
+\TabAbl
+\bottomrule
+\end{tabular}
+
+\vspace{3mm}
+\captionof{table}{Per-class precision and recall (\%), final system.}
+\begin{tabular}{lrr}
+\toprule
+Class & P & R\\
+\midrule
+\TabPerClass
+\bottomrule
+\end{tabular}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.5\textwidth}
+\centering
+\vspace{0pt}
+\includegraphics[width=\textwidth]{../results/figures/e4_confusion.png}
+\captionof{figure}{Confusion matrix (counts) of the final system on the test set.}
+\label{fig:cm}
+\end{minipage}
+
+HOG (shape) and the HSV histogram (colour) are the strongest single groups, and combining all groups adds about 6 points over the best single one. Hu moments and geometry are weak on their own because many species share an elongated outline. Mole crickets (distinctive brown, burrowing body) are recognised best. Locustoidea is the hardest class (recall 18\%): grasshoppers are green or brown and appear on varied backgrounds, and 13 of the 50 were labelled aphids, with most of the rest spread over the two blister-beetle classes. The two blister-beetle classes are confused with each other (19 errors in total), and prodenia litura with beet army worm (9), as expected for closely related species with similar colours and body shapes.
+
+\subsection{Runtime}
+\begin{table}[H]
+\centering\small
+\caption{Mean time per stage (ms) on one CPU core, 100 test images, $\le400$-px images.}
+\label{tab:rt}
+\begin{tabular}{lr}
+\toprule
+Stage & ms\\
+\midrule
+\TabRuntime
+\bottomrule
+\end{tabular}
+\end{table}
+GrabCut takes about 90\% of the time. Without it the pipeline runs at about \SegMsnoGC\,ms per image (around 45 images per second), fast enough for video, with \SegIoUnoGC{} mean IoU instead of \SegIoU.
+
+%======================================================================
+\section{Parameter Sensitivity and Edge-Case Analysis}
+\subsection{Parameter sensitivity (E5)}
+Each parameter was varied with all others at their defaults, on 250 test images (every second one) with GrabCut off so that the effect of each parameter is not masked by the refinement. The full table is in the appendix (Table~\ref{tab:sensfull}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../results/figures/e5_sensitivity.png}
+\caption{E5: mean IoU against key parameters (blue = default where applicable).}
+\label{fig:sens}
+\end{figure}
+
+\textbf{(a) Kernel size.} On clean field photos, denoising barely matters for segmentation (no filter: 0.556; bilateral $d=3$/$5$: 0.556/0.555), because the $15\times15$ smoothing of the score map already suppresses pixel noise. Gaussian and median kernels larger than $5$ steadily lower IoU (median $15$: 0.520) because they erase legs and antennae. The bilateral filter is the most stable across sizes, which is why it is the default, and it matters under real noise (Section~8.2).
+\textbf{(b) Threshold.} Otsu (0.555) is best. Fixed global thresholds work only in a narrow band ($T=0.3$: 0.533) and collapse when too strict ($T=0.6$: 0.205), showing why a per-image threshold is needed. Adaptive thresholding (0.522--0.541) responds to local texture inside the pest and fragments it.
+\textbf{(c) Structuring element.} Small elements are best. Above $9/15$, IoU drops (rectangle $15/25$: 0.488) because thin appendages and narrow pests are opened away. Ellipse and cross elements degrade more slowly than squares, which cut corners off rounded bodies.
+\textbf{(d) Colour space.} HSV (0.573) scored slightly higher than our default LAB (0.555) and RGB (0.551) on these test images. LAB was chosen on training images, and we did not switch on the basis of test results, which would leak test data into the design. HSV is the first change to try in future work.
+\textbf{(e) Enhancement.} CLAHE with a moderate-to-high clip (2--4) gives small gains on clean images (0.560--0.562 vs.\ 0.541 with no enhancement); a $4\times4$ grid or clip 1 is too weak. Differences are within about 0.02.
+\textbf{(f) Score smoothing and centre prior.} Smoothing is essential (no blur: 0.523; $15\times15$: 0.555), and the centre prior is the single most influential parameter (0.517 without it, 0.568 at $\lambda=0.9$). That shows the pipeline relies on the photographer framing the pest, which is a limitation as well as a strength.
+
+\subsection{Edge cases and stress tests (E6)}
+All 500 test images were corrupted synthetically and passed through the full pipeline (with GrabCut) and the trained classifier. ``Cluttered'' and ``plain'' backgrounds are the real test images whose border colour spread is in the top or bottom quarter, with no synthetic change.
+
+\begin{table}[H]
+\centering\small
+\caption{E6: robustness of localisation and classification.}
+\label{tab:edge}
+\begin{tabular}{lrrrr}
+\toprule
+Condition & $n$ & mean IoU & P/R@0.5 & Accuracy (\%)\\
+\midrule
+\TabEdge
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../results/figures/e6_edge_cases.png}
+\caption{E6: localisation is robust to most stresses except small scale; classification degrades much more.}
+\end{figure}
+
+\textbf{Findings.}
+\begin{itemize}
+\item \textbf{Localisation is robust; classification is not.} Noise, occlusion, blur and rotation reduce mean IoU by at most 0.045, because the border-based background model and the smoothed score map do not depend on fine detail. Classification accuracy, however, drops from 48.8\% to 26--38\%, because HOG and LBP are built from exactly the fine gradients and textures that blur and noise destroy.
+\item \textbf{Occlusion.} The grey patch lies inside the pest box, so the box is still found (IoU 0.588), but the colour histogram and texture now describe grey paint; accuracy falls to 26.4\%.
+\item \textbf{Low light.} IoU drops from 0.585 to 0.515 and accuracy to about 41\%. Turning CLAHE on, off or ``auto'' changes IoU by less than 0.003. The darkening compresses colour differences, and CLAHE restores lightness contrast but not the chromatic distance the foreground map relies on. This is an honest negative result for our adaptive-enhancement idea.
+\item \textbf{Small scale} is the worst case (IoU 0.337, accuracy 16.2\%). When the pest covers about 6\% of the frame, the $15\times15$ score blur and the $9\times9$ closing are too large relative to it, and the border strip now contains the replicated edge of the original photo. A scale-adaptive kernel (proportional to the expected object size) is the main fix.
+\item \textbf{Clutter.} Cluttered backgrounds cost 0.12 IoU and 22 points of accuracy against plain ones: a varied border cannot be summarised by three k-means colours.
+\end{itemize}
+
+%======================================================================
+\section{Challenges, Limitations and Conclusion}
+\subsection{Key debugging resolutions}
+\begin{itemize}
+\item \textbf{Boxes too tight.} The first version kept only the largest component, which often contained only the pest's body. Smoothing the score map ($15\times15$) and merging components carrying at least 25\% of the main component's score mass raised training IoU from 0.520 to 0.541.
+\item \textbf{Green pests erased (false negatives).} The vegetation index removed green aphids and leafhoppers together with leaves. We disabled it by default and rely on the border background model instead, which handles any background colour.
+\item \textbf{Background texture as false positives.} CLAHE on well-lit images made soil grains and leaf veins score as foreground. The ``auto'' mode applies it only to dark or flat images.
+\item \textbf{GrabCut collapse.} On low-contrast images GrabCut occasionally returned an almost empty mask; a fall-back keeps the morphological mask when the result is under 25\% of the seed. It can also leak into an adjacent leaf of a similar colour (the aphid sample in the repository); \texttt{--set grabcut=False} shows the difference live.
+\item \textbf{Runtime.} GrabCut is about 90\% of the cost; resizing to 400 px and limiting it to 3 iterations keeps the full pipeline at about 0.33\,s per image. Feature extraction across 2,000 images is parallelised and cached.
+\item \textbf{Hue wrap-around.} Euclidean distance on raw HSV treats hue $1^\circ$ and $179^\circ$ as far apart; embedding hue as $(S\cos H,S\sin H)$ fixes it.
+\end{itemize}
+
+\subsection{Limitations}
+\begin{itemize}
+\item The method assumes one pest that is roughly centred and differs in colour from the image border. Colonies of many insects (Figure~\ref{fig:stages}, row 5), pests at the frame edge and backgrounds whose colour reaches the centre break these assumptions.
+\item Small pests are handled poorly because kernel sizes are fixed in pixels.
+\item Hand-crafted features reach \ClsAcc\% on 10 classes; deep networks reported on IP102 do far better on all 102 classes. The pipeline's value is as an interpretable, CPU-only localiser and pre-processor, not as a competitive classifier.
+\item Synthetic stresses (gamma darkening, a grey occluder, linear motion blur) only approximate real failures, and we evaluated 10 of 102 classes.
+\item Ground truth is a box, not a pixel mask, so IoU/Dice are box-level and cannot measure mask quality inside the box.
+\end{itemize}
+
+\subsection{Future improvements}
+Scale-adaptive kernels (sized from an initial box estimate); HSV contrast maps, which scored best in the sensitivity study; a learned colour model of the pest class instead of only the background; multiple-instance output for colonies; colour-constancy correction (grey-world) before the foreground map in low light; and using our masks to crop training images for a small CNN.
+
+\subsection{Conclusion}
+We built and evaluated a complete classical pipeline that turns an uncontrolled field photograph into a pest mask, a bounding box and a class label. Each design choice is backed by a measured trade-off. The bilateral filter keeps edges under Gaussian noise but is useless against impulse noise. Otsu beats fixed and adaptive thresholds. Small elliptical structuring elements keep appendages. GrabCut trades 15$\times$ runtime for accuracy. On 500 unseen test images the pipeline reaches mean IoU \SegIoU{} (\SegPR\% of boxes at IoU$\geq0.5$) and \ClsAcc\% ten-class accuracy, and localisation stays stable under noise, blur, rotation and occlusion. Small and cluttered scenes remain the main open problems, and Section~8 points to the parameters that address them.
+
+\subsection*{References}
+\small
+\begin{enumerate}[label={[\arabic*]}]
+\item X. Wu, C. Zhan, Y.-K. Lai, M.-M. Cheng, J. Yang, ``IP102: A large-scale benchmark dataset for insect pest recognition,'' in \emph{Proc. CVPR}, 2019, pp. 8787--8796.
+\item N. Otsu, ``A threshold selection method from gray-level histograms,'' \emph{IEEE Trans. SMC}, vol. 9, no. 1, pp. 62--66, 1979.
+\item C. Tomasi, R. Manduchi, ``Bilateral filtering for gray and color images,'' in \emph{Proc. ICCV}, 1998, pp. 839--846.
+\item K. Zuiderveld, ``Contrast limited adaptive histogram equalization,'' in \emph{Graphics Gems IV}, Academic Press, 1994, pp. 474--485.
+\item C. Rother, V. Kolmogorov, A. Blake, ``GrabCut: Interactive foreground extraction using iterated graph cuts,'' \emph{ACM Trans. Graphics}, vol. 23, no. 3, pp. 309--314, 2004.
+\item T. Ojala, M. Pietik\"ainen, T. M\"aenp\"a\"a, ``Multiresolution gray-scale and rotation invariant texture classification with local binary patterns,'' \emph{IEEE TPAMI}, vol. 24, no. 7, pp. 971--987, 2002.
+\item N. Dalal, B. Triggs, ``Histograms of oriented gradients for human detection,'' in \emph{Proc. CVPR}, 2005, pp. 886--893.
+\item M.-K. Hu, ``Visual pattern recognition by moment invariants,'' \emph{IRE Trans. Information Theory}, vol. 8, no. 2, pp. 179--187, 1962.
+\item J. Canny, ``A computational approach to edge detection,'' \emph{IEEE TPAMI}, vol. 8, no. 6, pp. 679--698, 1986.
+\item D. M. Woebbecke \emph{et al.}, ``Color indices for weed identification under various soil, residue, and lighting conditions,'' \emph{Trans. ASAE}, vol. 38, no. 1, pp. 259--269, 1995.
+\item R. C. Gonzalez, R. E. Woods, \emph{Digital Image Processing}, 4th ed., Pearson, 2018.
+\end{enumerate}
+\normalsize
+
+%======================================================================
+\appendix
+\section*{Appendix A: Full parameter-sensitivity table}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{longtable}{llrrr}
+\caption{E5 full results (250 test images, GrabCut off).}\label{tab:sensfull}\\
+\toprule
+Group & Setting & mean IoU & P/R@0.5 & ms/img\\
+\midrule
+\endfirsthead
+\toprule
+Group & Setting & mean IoU & P/R@0.5 & ms/img\\
+\midrule
+\endhead
+\TabSens
+\\\bottomrule
+\end{longtable}
+\normalsize
+
+\section*{Appendix B: Reproducing the results and live modification}
+\begin{verbatim}
+pip install -r dip_project/requirements.txt
+python dip_project/prepare_data.py --out data/ip102_subset     # 2,000 images
+python dip_project/evaluate.py --data data/ip102_subset        # all experiments
+python dip_project/make_figures.py                             # charts
+python dip_project/demo.py dip_project/samples/                # stage figures
+python dip_project/demo.py img.jpg --set ksize=9 denoise=median threshold=global \
+       global_thresh=0.3 se_shape=rect close_size=15 color_space=hsv
+\end{verbatim}
+Every parameter in Sections 4--6 is a key of the \texttt{CFG} dictionary at the top of \texttt{pipeline.py}, and \texttt{--set} overrides any of them without editing code.
+
+\end{document}

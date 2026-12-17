@@ -3,3 +3,9 @@ __pycache__/
 *.pyc
 *.pt
 .ipynb_checkpoints/
+dip_project/results/features.npz
+dip_project/report/*.aux
+dip_project/report/*.log
+dip_project/report/*.out
+dip_project/report/*.toc
+data/

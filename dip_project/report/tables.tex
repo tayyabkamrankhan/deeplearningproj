@@ -1,0 +1,165 @@
+\newcommand{\TabDenoise}{%
+Gaussian $\sigma{=}20$ & noisy input & 22.46 & 0.412 & 370.9 & 0.809 & 0.09\\
+Gaussian $\sigma{=}20$ & Gaussian 3$\times$3 & 28.49 & 0.710 & 97.4 & 0.868 & 0.50\\
+Gaussian $\sigma{=}20$ & Gaussian 5$\times$5 & 28.68 & 0.754 & 100.9 & 0.841 & 0.61\\
+Gaussian $\sigma{=}20$ & Gaussian 9$\times$9 & 27.59 & 0.750 & 141.7 & 0.733 & 0.64\\
+Gaussian $\sigma{=}20$ & Median 3$\times$3 & 27.57 & 0.655 & 122.7 & 0.836 & 0.21\\
+Gaussian $\sigma{=}20$ & Median 5$\times$5 & 27.77 & 0.708 & 133.4 & 0.758 & 0.80\\
+Gaussian $\sigma{=}20$ & Median 9$\times$9 & 26.19 & 0.672 & 202.7 & 0.626 & 11.67\\
+Gaussian $\sigma{=}20$ & Bilateral $d{=}3$ & 25.97 & 0.570 & 166.3 & 0.861 & 0.61\\
+Gaussian $\sigma{=}20$ & Bilateral $d{=}5$ & 28.00 & 0.669 & 105.0 & 0.899 & 1.56\\
+Gaussian $\sigma{=}20$ & Bilateral $d{=}9$ & 29.37 & 0.736 & 78.2 & 0.915 & 10.04\\
+\midrule
+Salt \& pepper 5\% & noisy input & 17.91 & 0.378 & 1058.5 & 0.402 & 0.10\\
+Salt \& pepper 5\% & Gaussian 3$\times$3 & 25.09 & 0.583 & 204.4 & 0.563 & 0.45\\
+Salt \& pepper 5\% & Gaussian 5$\times$5 & 26.21 & 0.642 & 163.7 & 0.630 & 0.59\\
+Salt \& pepper 5\% & Gaussian 9$\times$9 & 26.33 & 0.689 & 173.5 & 0.652 & 0.63\\
+Salt \& pepper 5\% & Median 3$\times$3 & 32.62 & 0.905 & 54.8 & 0.925 & 0.19\\
+Salt \& pepper 5\% & Median 5$\times$5 & 29.62 & 0.822 & 104.1 & 0.821 & 0.79\\
+Salt \& pepper 5\% & Median 9$\times$9 & 26.68 & 0.714 & 190.8 & 0.667 & 10.41\\
+Salt \& pepper 5\% & Bilateral $d{=}3$ & 17.89 & 0.365 & 1062.7 & 0.385 & 0.56\\
+Salt \& pepper 5\% & Bilateral $d{=}5$ & 17.88 & 0.355 & 1065.1 & 0.373 & 1.52\\
+Salt \& pepper 5\% & Bilateral $d{=}9$ & 17.87 & 0.342 & 1068.1 & 0.363 & 9.82\\}
+\newcommand{\TabEnhance}{%
+darkened input & 8.86 & 0.380 & 9190 & 26.7\\
+global HE (L) & 14.65 & 0.620 & 3133 & 74.5\\
+CLAHE clip=1 & 10.20 & 0.543 & 6834 & 34.5\\
+CLAHE clip=2 & 11.24 & 0.605 & 5537 & 40.6\\
+CLAHE clip=3 & 12.05 & 0.626 & 4746 & 45.1\\
+CLAHE clip=4 & 12.71 & 0.629 & 4215 & 48.8\\
+gamma 1/2.2 & 16.64 & 0.860 & 1616 & 38.1\\}
+\newcommand{\TabSeg}{%
+centre box (50\%) & 0.501 & 0.499 & 0.659 & 0.966 & 0.498 & 0.062 & 0.0\\
+grey Otsu & 0.473 & 0.463 & 0.611 & 0.754 & 0.432 & 0.182 & 1.0\\
+Canny edges + closing & 0.497 & 0.490 & 0.634 & 0.800 & 0.468 & 0.208 & 1.8\\
+ExG green threshold & 0.391 & 0.399 & 0.520 & 0.638 & 0.322 & 0.110 & 1.9\\
+Ours: no GrabCut & 0.563 & 0.575 & 0.698 & 0.898 & 0.634 & 0.294 & 21.2\\
+Ours: full pipeline & \textbf{0.585} & \textbf{0.609} & \textbf{0.715} & \textbf{0.892} & \textbf{0.674} & \textbf{0.338} & \textbf{330.2}\\}
+\newcommand{\SegIoU}{0.585}
+\newcommand{\SegIoUnoGC}{0.563}
+\newcommand{\SegDice}{0.715}
+\newcommand{\SegPR}{67.4}
+\newcommand{\SegPRnoGC}{63.4}
+\newcommand{\CentreIoU}{0.501}
+\newcommand{\CentrePR}{49.8}
+\newcommand{\SegMs}{330}
+\newcommand{\SegMsnoGC}{21}
+\newcommand{\TabCls}{%
+whole image only & 43.2 & 43.5 & 43.2 & 43.2 & 41.5\\
+pipeline ROI only & 43.4 & 44.2 & 43.4 & 43.5 & 40.7\\
+whole image + pipeline ROI (final) & \textbf{48.8} & \textbf{48.4} & \textbf{48.8} & \textbf{48.4} & \textbf{44.8}\\
+ground-truth box ROI only (oracle) & 51.0 & 51.2 & 51.0 & 50.8 & 47.9\\
+whole image + ground-truth ROI (oracle) & 53.2 & 53.1 & 53.2 & 53.0 & 50.0\\}
+\newcommand{\ClsAcc}{48.8}
+\newcommand{\ClsF}{48.4}
+\newcommand{\ClsWhole}{43.2}
+\newcommand{\ClsRoi}{43.4}
+\newcommand{\ClsGT}{53.2}
+\newcommand{\TabAbl}{%
+colour (HSV hist) only & 34 & 41.2\\
+texture (LBP) only & 18 & 34.8\\
+shape (HOG) only & 900 & 42.8\\
+Hu moments only & 7 & 20.6\\
+geometry only & 5 & 26.0\\
+all features &  & 48.8\\}
+\newcommand{\TabPerClass}{%
+mole cricket & 69 & 72\\
+corn borer & 65 & 56\\
+aphids & 48 & 56\\
+beet army worm & 54 & 60\\
+locustoidea & 21 & 18\\
+legume blister beetle & 47 & 56\\
+blister beetle & 37 & 36\\
+miridae & 52 & 48\\
+prodenia litura & 40 & 34\\
+cicadellidae & 52 & 52\\}
+\newcommand{\TabSens}{%
+denoise / ksize & \texttt{denoise=none} & 0.556 & 0.632 & 20.1\\
+denoise / ksize & \texttt{denoise=gaussian, ksize=3} & 0.543 & 0.616 & 19.4\\
+denoise / ksize & \texttt{denoise=gaussian, ksize=5} & 0.547 & 0.608 & 19.8\\
+denoise / ksize & \texttt{denoise=gaussian, ksize=9} & 0.539 & 0.588 & 20.0\\
+denoise / ksize & \texttt{denoise=gaussian, ksize=15} & 0.524 & 0.568 & 20.4\\
+denoise / ksize & \texttt{denoise=median, ksize=3} & 0.552 & 0.616 & 19.7\\
+denoise / ksize & \texttt{denoise=median, ksize=5} & 0.540 & 0.600 & 20.0\\
+denoise / ksize & \texttt{denoise=median, ksize=9} & 0.527 & 0.568 & 29.1\\
+denoise / ksize & \texttt{denoise=median, ksize=15} & 0.520 & 0.560 & 31.4\\
+denoise / ksize & \texttt{denoise=bilateral, ksize=3} & 0.556 & 0.624 & 20.0\\
+denoise / ksize & \texttt{denoise=bilateral, ksize=5} & 0.555 & 0.628 & 20.7\\
+denoise / ksize & \texttt{denoise=bilateral, ksize=9} & 0.546 & 0.592 & 28.6\\
+denoise / ksize & \texttt{denoise=bilateral, ksize=15} & 0.548 & 0.604 & 45.9\\
+\midrule
+threshold & \texttt{threshold=otsu} & 0.555 & 0.628 & 20.7\\
+threshold & \texttt{threshold=otsu, otsu\_scale=0.6} & 0.521 & 0.528 & 20.6\\
+threshold & \texttt{threshold=otsu, otsu\_scale=0.8} & 0.546 & 0.592 & 20.4\\
+threshold & \texttt{threshold=otsu, otsu\_scale=1.2} & 0.533 & 0.600 & 20.5\\
+threshold & \texttt{threshold=global, global\_thresh=0.2} & 0.528 & 0.532 & 20.3\\
+threshold & \texttt{threshold=global, global\_thresh=0.3} & 0.533 & 0.608 & 20.6\\
+threshold & \texttt{threshold=global, global\_thresh=0.4} & 0.464 & 0.412 & 20.8\\
+threshold & \texttt{threshold=global, global\_thresh=0.5} & 0.340 & 0.224 & 20.6\\
+threshold & \texttt{threshold=global, global\_thresh=0.6} & 0.205 & 0.072 & 20.8\\
+threshold & \texttt{threshold=adaptive, adaptive\_block=31} & 0.522 & 0.564 & 21.5\\
+threshold & \texttt{threshold=adaptive, adaptive\_block=51} & 0.541 & 0.600 & 21.9\\
+threshold & \texttt{threshold=adaptive, adaptive\_block=101} & 0.540 & 0.576 & 22.8\\
+\midrule
+structuring element & \texttt{open\_size=1, close\_size=1, se\_shape=ellipse} & 0.559 & 0.624 & 20.4\\
+structuring element & \texttt{open\_size=3, close\_size=5, se\_shape=ellipse} & 0.558 & 0.620 & 20.8\\
+structuring element & \texttt{open\_size=5, close\_size=9, se\_shape=ellipse} & 0.555 & 0.628 & 20.8\\
+structuring element & \texttt{open\_size=9, close\_size=15, se\_shape=ellipse} & 0.542 & 0.596 & 20.9\\
+structuring element & \texttt{open\_size=15, close\_size=25, se\_shape=ellipse} & 0.512 & 0.536 & 21.9\\
+structuring element & \texttt{open\_size=1, close\_size=1, se\_shape=rect} & 0.559 & 0.624 & 20.2\\
+structuring element & \texttt{open\_size=3, close\_size=5, se\_shape=rect} & 0.556 & 0.624 & 20.3\\
+structuring element & \texttt{open\_size=5, close\_size=9, se\_shape=rect} & 0.546 & 0.604 & 20.6\\
+structuring element & \texttt{open\_size=9, close\_size=15, se\_shape=rect} & 0.525 & 0.572 & 20.5\\
+structuring element & \texttt{open\_size=15, close\_size=25, se\_shape=rect} & 0.488 & 0.512 & 20.6\\
+structuring element & \texttt{open\_size=1, close\_size=1, se\_shape=cross} & 0.559 & 0.624 & 20.3\\
+structuring element & \texttt{open\_size=3, close\_size=5, se\_shape=cross} & 0.560 & 0.616 & 20.3\\
+structuring element & \texttt{open\_size=5, close\_size=9, se\_shape=cross} & 0.554 & 0.612 & 20.4\\
+structuring element & \texttt{open\_size=9, close\_size=15, se\_shape=cross} & 0.545 & 0.596 & 20.4\\
+structuring element & \texttt{open\_size=15, close\_size=25, se\_shape=cross} & 0.529 & 0.584 & 20.7\\
+\midrule
+colour space & \texttt{color\_space=rgb} & 0.551 & 0.624 & 20.9\\
+colour space & \texttt{color\_space=hsv} & 0.573 & 0.640 & 21.4\\
+colour space & \texttt{color\_space=lab} & 0.555 & 0.628 & 20.5\\
+colour space & \texttt{color\_space=lab, exg\_weight=0.5} & 0.555 & 0.632 & 21.2\\
+\midrule
+enhancement & \texttt{enhance=none} & 0.541 & 0.576 & 18.5\\
+enhancement & \texttt{enhance=he} & 0.544 & 0.608 & 20.1\\
+enhancement & \texttt{enhance=auto} & 0.555 & 0.628 & 20.3\\
+enhancement & \texttt{enhance=clahe, clahe\_clip=1.0} & 0.545 & 0.568 & 21.0\\
+enhancement & \texttt{enhance=clahe, clahe\_clip=2.0} & 0.560 & 0.616 & 21.3\\
+enhancement & \texttt{enhance=clahe, clahe\_clip=4.0} & 0.562 & 0.628 & 21.4\\
+enhancement & \texttt{enhance=clahe, clahe\_tile=4} & 0.546 & 0.580 & 20.9\\
+enhancement & \texttt{enhance=clahe, clahe\_tile=16} & 0.556 & 0.604 & 21.3\\
+\midrule
+score smoothing / centre prior & \texttt{score\_blur=1} & 0.523 & 0.572 & 20.4\\
+score smoothing / centre prior & \texttt{score\_blur=7} & 0.554 & 0.612 & 20.4\\
+score smoothing / centre prior & \texttt{score\_blur=15} & 0.555 & 0.628 & 20.7\\
+score smoothing / centre prior & \texttt{score\_blur=31} & 0.548 & 0.608 & 20.9\\
+score smoothing / centre prior & \texttt{center\_prior=0.0} & 0.517 & 0.504 & 19.2\\
+score smoothing / centre prior & \texttt{center\_prior=0.3} & 0.531 & 0.576 & 20.5\\
+score smoothing / centre prior & \texttt{center\_prior=0.9} & 0.568 & 0.652 & 20.3\\}
+\newcommand{\TabEdge}{%
+Clean (reference) & 500 & 0.585 & 0.674 & 48.8\\
+Clean, enhancement off & 500 & 0.585 & 0.672 & 49.2\\
+Clean, CLAHE always on & 500 & 0.576 & 0.662 & 49.4\\
+Low light ($\gamma{=}2.2$, $\times0.5$), auto & 500 & 0.515 & 0.522 & 40.8\\
+Low light, enhancement off & 500 & 0.517 & 0.532 & 41.6\\
+Low light, CLAHE always on & 500 & 0.515 & 0.524 & 40.8\\
+Motion blur (15 px) & 500 & 0.549 & 0.590 & 36.6\\
+Gaussian noise ($\sigma{=}25$) & 500 & 0.571 & 0.628 & 38.4\\
+Occlusion (36\% of pest box) & 500 & 0.588 & 0.688 & 26.4\\
+Rotation 30$^\circ$ & 500 & 0.543 & 0.590 & 33.4\\
+Small scale (40\%) & 500 & 0.337 & 0.340 & 16.2\\
+Cluttered background (top 25\%) & 125 & 0.500 & 0.496 & 40.8\\
+Plain background (bottom 25\%) & 125 & 0.622 & 0.776 & 63.2\\}
+\newcommand{\TabRuntime}{%
+resize & 2.8\\
+denoise & 1.3\\
+enhance & 1.4\\
+foreground map & 14.5\\
+threshold & 0.3\\
+morphology & 1.9\\
+GrabCut & 297.9\\
+features & 4.7\\
+\midrule
+total & 324.8\\}
