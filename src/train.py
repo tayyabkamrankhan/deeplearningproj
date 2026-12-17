@@ -195,8 +195,11 @@ def run(cfg):
         state["history"].append(rec)
         print(f"epoch {ep}: train_loss {rec['train_loss']:.4f} train_acc {rec['train_acc']:.4f} "
               f"val_loss {val_loss:.4f} val_acc {val_acc:.4f} ({epoch_time:.0f}s)", flush=True)
-        if val_loss < state["best_val_loss"] - 1e-4:
-            state["best_val_loss"], state["best_epoch"], state["bad_epochs"] = val_loss, ep, 0
+        # Early stopping and checkpoint selection on validation accuracy: in the first run validation
+        # loss rose from epoch 3 (over-confidence) while validation accuracy kept improving.
+        score = -val_acc if tc.get("monitor", "val_acc") == "val_acc" else val_loss
+        if score < state.get("best_score", float("inf")) - 1e-4:
+            state["best_score"], state["best_val_loss"], state["best_epoch"], state["bad_epochs"] = score, val_loss, ep, 0
             torch.save(model.state_dict(), out / "best.pt")
         else:
             state["bad_epochs"] += 1

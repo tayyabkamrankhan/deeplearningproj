@@ -86,10 +86,11 @@ def to_uint8(t):
 
 
 def train_autoencoder(x, idx, cfg, device):
+    """Trained in full precision: the 12,544->256 linear layers overflow float16 under AMP,
+    which made the first run diverge to NaN and decode black images."""
     a = cfg["autoencoder"]
     model = ConvAutoencoder(a["latent_dim"]).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=a["lr"])
-    scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda")
     rng = np.random.default_rng(0)
     bs, hist = a["batch_size"], []
     t0 = time.time()
@@ -100,12 +101,13 @@ def train_autoencoder(x, idx, cfg, device):
         for s in range(0, len(perm), bs):
             b = np.sort(perm[s:s + bs])
             xb = to_float(x[b], device)
-            with torch.autocast(device.type, enabled=device.type == "cuda"):
-                loss = F.mse_loss(model(xb).float(), xb)
+            loss = F.mse_loss(model(xb), xb)
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"autoencoder loss became {loss.item()} at epoch {ep + 1}")
             opt.zero_grad(set_to_none=True)
-            scaler.scale(loss).backward()
-            scaler.step(opt)
-            scaler.update()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
             tot += loss.item() * len(b)
             n += len(b)
         hist.append(tot / n)
@@ -144,15 +146,19 @@ def generate(model, vgg, x, y, need, cfg, device, out_x, out_y, progress_path):
             with torch.no_grad():
                 target = [f.detach() for f in vgg(src)]
             for _ in range(a["refine_steps"]):
-                with torch.autocast(device.type, enabled=device.type == "cuda"):
-                    feats = vgg(img)
-                    loss = sum(F.mse_loss(f.float(), g.float()) for f, g in zip(feats, target))
+                feats = vgg(img)
+                loss = sum(F.mse_loss(f, g) for f, g in zip(feats, target))
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 opt.step()
                 with torch.no_grad():
                     img.clamp_(0, 1)
-            out_x[offset + made: offset + made + b] = to_uint8(img.detach())
+            final = img.detach()
+            bad = ~torch.isfinite(final).flatten(1).all(1)
+            final[bad] = img0[bad]
+            if not torch.isfinite(final).all() or final.mean() < 1e-3:
+                raise RuntimeError("synthetic images are blank or not finite; check the autoencoder")
+            out_x[offset + made: offset + made + b] = to_uint8(final)
             out_y[offset + made: offset + made + b] = c
             made += b
         offset += k
@@ -213,7 +219,7 @@ def main():
     ckpt = CKPT_DIR / "autoencoder.pt"
     meta_path = CKPT_DIR / "autoencoder.json"
     model = ConvAutoencoder(cfg["autoencoder"]["latent_dim"]).to(device)
-    if ckpt.exists():
+    if ckpt.exists() and np.isfinite(load_json(meta_path).get("final_mse", float("nan"))):
         model.load_state_dict(torch.load(ckpt, map_location=device))
         meta = load_json(meta_path)
     else:

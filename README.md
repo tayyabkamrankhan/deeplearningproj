@@ -54,3 +54,15 @@ python -m src.report
 * Synthetic images are generated from the training split only, so no test image influences training.
 * Segmentation is evaluated as a separate component; the classifier is trained on whole images because
   running GrabCut on ~70,000 images is not feasible on a two-core Colab CPU.
+
+## Fixes after the first run (17 Dec 2026)
+
+* The autoencoder diverged to NaN under mixed precision, so every synthetic image was black. It now
+  trains in full precision with gradient clipping and stops with an error if the loss or the generated
+  images are not finite.
+* Early stopping and checkpoint selection now use validation accuracy (`train.monitor: val_acc`);
+  validation loss rose from epoch 3 while accuracy kept improving, which stopped the baseline too early.
+
+To re-run with the fixes, delete these from `MyDrive/ip102_work` and run the notebook again (the resized
+cache and the split are reused): `data/synth_x.npy`, `data/synth_y.npy`, `data/synth.done`,
+`data/synth_progress.json`, `checkpoints/`, `runs/`, `results/env_results.json`.
