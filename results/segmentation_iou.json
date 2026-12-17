@@ -1,0 +1,8 @@
+{
+  "method": "green threshold + GrabCut, largest segment >= 500 px^2",
+  "n_images": 300,
+  "mean_iou": 0.6174975428530282,
+  "median_iou": 0.6524123245531366,
+  "frac_iou_ge_0.5": 0.75,
+  "sec_per_image": 0.585478835105896
+}

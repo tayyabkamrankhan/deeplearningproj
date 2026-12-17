@@ -66,3 +66,22 @@ python -m src.report
 To re-run with the fixes, delete these from `MyDrive/ip102_work` and run the notebook again (the resized
 cache and the split are reused): `data/synth_x.npy`, `data/synth_y.npy`, `data/synth.done`,
 `data/synth_progress.json`, `checkpoints/`, `runs/`, `results/env_results.json`.
+
+## Results (first full run, Tesla T4, seed 0)
+
+The final paper is in `paper/` (PDF and Word). Result tables, run summaries and all figures are in `results/`.
+
+| Model | Clean test accuracy | mCA, all IP102-Env shifts | Relative robustness |
+|---|---|---|---|
+| Baseline (reproduction, ResNet-50) | 67.39 % | 52.17 % | 0.767 |
+| EnvAug | 69.64 % | 59.25 % | 0.846 |
+| EnvAug + JSD (proposed) | 71.74 % | 63.51 % | 0.883 |
+
+The original paper reports 84.95 % with ResNet-152. This run was affected by the two defects described above (blank
+synthetic images, early stopping on validation loss); see the paper's Section 6.
+
+## Attribution
+
+Dataset: IP102 (Wu et al., CVPR 2019, https://github.com/xpwu95/IP102), free for academic use. Baseline method:
+Venkateswara & Padmanabhan, Scientific Reports 15:8684 (2025). Pretrained ResNet-50 and VGG19 weights from
+torchvision (ImageNet). Code and manuscript were written with the assistance of Claude (Anthropic), as disclosed in the paper.

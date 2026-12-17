@@ -1,0 +1,53 @@
+{
+  "name": "improved_resnet50",
+  "data": {
+    "num_classes": 82,
+    "class_list": null,
+    "split_seed": 42,
+    "test_frac": 0.3,
+    "val_frac": 0.1,
+    "max_per_class": 1000,
+    "min_per_class": 500
+  },
+  "autoencoder": {
+    "latent_dim": 256,
+    "epochs": 50,
+    "batch_size": 32,
+    "lr": 0.001,
+    "refine_steps": 30,
+    "refine_lr": 0.01,
+    "latent_noise": 0.1
+  },
+  "model": {
+    "arch": "resnet50",
+    "pretrained": true,
+    "head_hidden": 512,
+    "dropout1": 0.5,
+    "dropout2": 0.3
+  },
+  "train": {
+    "seed": 0,
+    "batch_size": 50,
+    "accum_steps": 2,
+    "lr_head": 0.001,
+    "lr_backbone": 0.0001,
+    "weight_decay": 0.0,
+    "max_epochs": 20,
+    "patience": 4,
+    "lr_patience": 2,
+    "lr_factor": 0.1,
+    "amp": true,
+    "num_workers": 2
+  },
+  "improvement": {
+    "env_augment": true,
+    "env_p": 0.8,
+    "max_ops": 3,
+    "jsd_weight": 12.0
+  },
+  "eval": {
+    "env_test_subset": 5000,
+    "env_val_subset": 2000,
+    "env_seed": 123
+  }
+}

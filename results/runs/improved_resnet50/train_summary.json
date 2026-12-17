@@ -1,0 +1,29 @@
+{
+  "name": "improved_resnet50",
+  "mode": "jsd",
+  "seed": 0,
+  "arch": "resnet50",
+  "num_classes": 82,
+  "n_train": 48091,
+  "n_val": 5063,
+  "params": 24600210,
+  "epochs_run": 20,
+  "best_epoch": 16,
+  "best_val_loss": 1.0576054397694519,
+  "best_val_acc": 0.7142010665613273,
+  "train_acc_at_best_epoch": 0.6636628511966701,
+  "early_stopped": true,
+  "mean_epoch_time_s": 516.7606900930405,
+  "total_train_time_min": 172.25356336434683,
+  "peak_gpu_mem_gb": 7.292474368,
+  "env": {
+    "python": "3.13.18",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "torch": "2.14.1+cu130",
+    "torchvision": "0.29.1+cu130",
+    "cuda": "13.0",
+    "gpu": "Tesla T4",
+    "gpu_mem_gb": 15.6,
+    "opencv": "4.14.0"
+  }
+}

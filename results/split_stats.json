@@ -1,0 +1,23 @@
+{
+  "train": {
+    "n": 36510,
+    "min_per_class": 142,
+    "median_per_class": 348.5,
+    "max_per_class": 1000
+  },
+  "val": {
+    "n": 5063,
+    "min_per_class": 16,
+    "median_per_class": 39.0,
+    "max_per_class": 402
+  },
+  "test": {
+    "n": 21699,
+    "min_per_class": 68,
+    "median_per_class": 166.5,
+    "max_per_class": 1722
+  },
+  "n_classes": 82,
+  "n_capped_out": 9056,
+  "n_total_selected": 72328
+}

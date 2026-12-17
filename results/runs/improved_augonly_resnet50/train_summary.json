@@ -1,0 +1,29 @@
+{
+  "name": "improved_augonly_resnet50",
+  "mode": "aug",
+  "seed": 0,
+  "arch": "resnet50",
+  "num_classes": 82,
+  "n_train": 48091,
+  "n_val": 5063,
+  "params": 24600210,
+  "epochs_run": 10,
+  "best_epoch": 6,
+  "best_val_loss": 1.1414777909063571,
+  "best_val_acc": 0.6887221015208375,
+  "train_acc_at_best_epoch": 0.5480749219562955,
+  "early_stopped": true,
+  "mean_epoch_time_s": 266.62895154953003,
+  "total_train_time_min": 44.43815859158834,
+  "peak_gpu_mem_gb": 2.843023872,
+  "env": {
+    "python": "3.13.18",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "torch": "2.14.1+cu130",
+    "torchvision": "0.29.1+cu130",
+    "cuda": "13.0",
+    "gpu": "Tesla T4",
+    "gpu_mem_gb": 15.6,
+    "opencv": "4.14.0"
+  }
+}
