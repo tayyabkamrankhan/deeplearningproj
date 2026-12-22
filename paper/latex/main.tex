@@ -1,0 +1,560 @@
+% Final research paper, Deep Learning (BSCS 7A), Bahria University Islamabad.
+% IEEE conference format. Compile on Overleaf with pdfLaTeX (IEEEtran.cls is built in).
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cite}
+
+\graphicspath{{figures/}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\pct}{\,\%}
+
+\begin{document}
+
+\title{Environment-Robust Insect Pest Classification on IP102: Reproducing an Autoencoder-Balanced ResNet Baseline and Improving It with Environmental Augmentation and Consistency Training}
+
+\author{\IEEEauthorblockN{Muhammad Tayyab Kamran}
+\IEEEauthorblockA{Department of Computer Science, Bahria University Islamabad (H-11 Campus)\\
+Enrollment no.\ 01-134232-253 \quad Deep Learning, BSCS 7A \quad Supervisor: Ma'am Nabeela\\
+Code: \url{https://github.com/tayyabkamrankhan/deeplearningproj}}}
+
+\maketitle
+
+\begin{abstract}
+Automatic insect pest recognition is accurate on curated test images but degrades under the lighting, blur, noise and background changes of real field photographs. We study this gap on IP102, a 102-class, long-tailed benchmark of 75,222 images. First, we reproduce the pipeline of Venkateswara and Padmanabhan~\cite{venkateswara2025}: an 82-class subset, autoencoder-based balancing of minority classes and an ImageNet-pretrained ResNet classifier, implemented in PyTorch with a ResNet-50 backbone on a single T4 GPU. Second, we improve its robustness without changing the architecture. We add environmental data augmentation (EnvAug), a Jensen--Shannon consistency loss over clean and augmented views (JSD), and optional test-time batch-norm adaptation (AdaBN). We evaluate on IP102-Env, a seeded benchmark of 11 environmental shifts at three severities, five of which are never seen in training. The reproduction reached 67.4\pct{} test accuracy against the 84.95\pct{} reported in~\cite{venkateswara2025}. Most of this gap traces to a numerical divergence in our autoencoder, which made every synthetic image blank, and to early stopping on validation loss; both are documented and fixed in the released code. On IP102-Env, EnvAug+JSD raised mean corrupted accuracy from 52.2\pct{} to 63.5\pct{} and relative robustness from 0.77 to 0.88. It improved all 11 shifts, including $+10.0$ points on unseen ones, at $3.4\times$ the training cost per epoch and no extra inference cost. AdaBN did not improve overall robustness. Consistency training is therefore an effective, architecture-free way to make pest classifiers more robust to field conditions; the clean-accuracy gain we also observed is confounded with training length and requires a controlled re-run.
+\end{abstract}
+
+\begin{IEEEkeywords}
+insect pest classification, IP102, robustness, data augmentation, consistency regularisation, test-time adaptation, reproducibility
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Background and Motivation}
+Insect pests cause large crop losses, and integrated pest management depends on identifying the species early and correctly. Manual identification is slow and needs expert knowledge that is scarce in many farming regions. Deep convolutional neural networks (CNNs) can recognise pests from photographs, and the IP102 benchmark~\cite{wu2019ip102} made it possible to compare such systems on 102 pest classes. Venkateswara and Padmanabhan~\cite{venkateswara2025} combine pest segmentation, autoencoder-based class balancing and a ResNet-152 classifier, and report 84.95\pct{} test accuracy on 82 IP102 classes.
+
+Accuracy on a held-out split of the same image collection is not the same as accuracy in the field. Farmers photograph pests at dusk or in glare, under leaf shadows, with hand-shake blur, sensor noise, heavy compression and different camera white balance. CNNs trained by ordinary empirical risk minimisation rely partly on colour and texture statistics that shift with these conditions, and robustness benchmarks show large accuracy drops under such corruptions~\cite{hendrycks2019benchmarking}. The original authors themselves list environmental variability and domain adaptation as future work~\cite{venkateswara2025}.
+
+\subsection{Problem Statement}
+A pest classifier that reaches high accuracy on clean IP102 test images may lose much of it under realistic environmental changes. This weakness is rarely measured, because published IP102 results report clean accuracy only. This project asks whether the baseline of~\cite{venkateswara2025} can be reproduced, how much accuracy it loses under environmental shift, and whether training-time and test-time techniques from the robustness literature can reduce that loss without changing the architecture.
+
+\subsection{Objectives and Research Questions}
+The objectives are to (i)~reproduce the baseline of~\cite{venkateswara2025} as closely as its published details allow, (ii)~build a controlled benchmark of environmental shifts for IP102, (iii)~design and implement an improvement that targets that weakness, and (iv)~compare baseline and improved models on clean and shifted images under identical conditions.
+\begin{itemize}
+\item \textbf{RQ1.} How closely can the published baseline be reproduced, and what explains any gap?
+\item \textbf{RQ2.} How much accuracy does the baseline lose under environmental shifts, including shifts not seen in training?
+\item \textbf{RQ3.} Do environmental augmentation and a consistency loss reduce that loss, and at what cost in clean accuracy and compute?
+\item \textbf{RQ4.} Does label-free test-time batch-norm adaptation add further robustness?
+\end{itemize}
+
+\subsection{Contributions}
+\begin{enumerate}
+\item An open, resumable PyTorch re-implementation of the pipeline of~\cite{venkateswara2025} that runs on one free T4 GPU, with every deviation from the paper documented.
+\item \textbf{IP102-Env}, a deterministic benchmark of 11 environmental shifts at three severities built from the IP102 test set, split into shifts seen and unseen during training.
+\item An architecture-free robustness method combining EnvAug, a Jensen--Shannon consistency loss and AdaBN, with an ablation of each part.
+\item An honest error analysis of the reproduction, including two implementation defects found in our own run and their fixes.
+\end{enumerate}
+
+% =====================================================================
+\section{Related Work}
+
+\subsection{Deep Learning for Pest Classification on IP102}
+IP102~\cite{wu2019ip102} contains 75,222 images of 102 pest species, with about 19,000 carrying bounding boxes. Its authors showed that the data are hard because of high intra-class variance (larvae and adults of one species look different), low inter-class variance and a strong class imbalance; standard fine-tuned CNNs reached under 50\pct{} accuracy in their baselines. Later work raised accuracy along three lines, summarised in Table~\ref{tab:related}.
+
+\textbf{Ensembles and preprocessing.} Nanni \emph{et al.}~\cite{nanni2020} fed images processed by three saliency methods to several CNNs and ensembled them, reaching 61.93\pct{} on IP102. Ayan \emph{et al.}~\cite{ayan2020} combined pre-trained CNNs by weighted voting, with weights chosen by a genetic algorithm, reaching 67.13\pct.
+
+\textbf{Attention and transformers.} Swin-AARNet~\cite{wang2025swin} augments a Swin Transformer with attention residual blocks and reports 78.77\pct. ROI-ViT~\cite{kim2023roivit} adds a branch that attends to regions of interest and reports 81.81\pct. Its authors also built IP102(CBSS), a subset of pests on complex backgrounds or at small sizes, and showed that other state-of-the-art models drop sharply on it; this is one of the few IP102 studies that tests a condition other than the standard split.
+
+\textbf{Segmentation and class balancing.} The baseline we reproduce~\cite{venkateswara2025} localises pests with green-pixel thresholding and GrabCut~\cite{rother2004grabcut} (and YOLOv3~\cite{redmon2018yolov3} for detection), generates extra images for rare classes with a convolutional autoencoder refined against VGG19~\cite{simonyan2015vgg} features, and classifies 82 classes with ResNet-152~\cite{he2016resnet}, reporting 84.95\pct{} accuracy.
+
+\begin{table*}[t]
+\centering
+\caption{Representative IP102 classifiers. Accuracies are as reported by each paper and are not directly comparable, because class subsets and splits differ.}
+\label{tab:related}
+\begin{tabular}{@{}lL{6.2cm}lcL{3.6cm}@{}}
+\toprule
+Ref. & Method & Classes / split & Reported accuracy & Tested beyond clean test set? \\
+\midrule
+\cite{wu2019ip102} & Hand-crafted features; fine-tuned CNNs & 102, official & $<50$\pct & No \\
+\cite{nanni2020} & Saliency preprocessing + CNN ensemble & 102 & 61.93\pct & No \\
+\cite{ayan2020} & Genetic-algorithm-weighted CNN ensemble & 102 & 67.13\pct & No \\
+\cite{wang2025swin} & Swin Transformer + attention residual blocks & 102 & 78.77\pct & No \\
+\cite{kim2023roivit} & ROI-aware cross-attention ViT & 102 & 81.81\pct & Complex backgrounds, small pests \\
+\cite{venkateswara2025} & GrabCut + autoencoder balancing + ResNet-152 & 82, 70/30 & 84.95\pct & No \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Robustness to Common Corruptions}
+Hendrycks and Dietterich~\cite{hendrycks2019benchmarking} introduced ImageNet-C, which applies 15 corruptions (noise, blur, weather, digital) at five severities to measure robustness, and showed that clean accuracy is a poor predictor of corrupted accuracy. AugMix~\cite{hendrycks2020augmix} mixes randomly sampled augmentation chains with the clean image and adds a Jensen--Shannon divergence between the predictions on clean and augmented views, improving corruption robustness without hurting clean accuracy. Our EnvAug and IP102-Env follow this design, adapted to the conditions of agricultural photography.
+
+\subsection{Test-Time Adaptation}
+Batch-normalisation layers store feature statistics from the training data, and these become wrong under a distribution shift. AdaBN~\cite{li2018adabn} re-estimates them on unlabeled target-domain images. Schneider \emph{et al.}~\cite{schneider2020} showed that this simple correction improves robustness to ImageNet-C corruptions across 25 models. Tent~\cite{wang2021tent} goes further and updates the batch-norm affine parameters by minimising prediction entropy on test data. Both need no labels and no retraining, which suits farms that cannot label field images.
+
+\subsection{Research Gap}
+The IP102 literature reports accuracy on clean images from the same collection as the training data. Robustness to the lighting, blur, noise, shadow, background and camera changes of field use is, with the partial exception of~\cite{kim2023roivit}, not measured, and the general robustness methods above have not been evaluated on pest recognition. The baseline paper~\cite{venkateswara2025} names environmental variability as future work. This project measures environmental robustness on IP102 with a controlled benchmark and tests whether augmentation, consistency training and test-time adaptation improve it.
+
+% =====================================================================
+\section{Methodology}
+
+Fig.~\ref{fig:workflow} shows the overall workflow. The baseline (Sections~\ref{sec:data}--\ref{sec:baseline}) is trained once on the balanced training set. The improved model (Section~\ref{sec:improvement}) changes only the training augmentation and loss. Both are evaluated on the clean test set and on IP102-Env (Section~\ref{sec:benchmark}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{workflow.png}
+\caption{Research workflow: data preparation and autoencoder balancing, baseline and improved training, and evaluation of every trained model on clean and shifted test images.}
+\label{fig:workflow}
+\end{figure*}
+
+\subsection{Dataset}\label{sec:data}
+We use IP102 v1.1~\cite{wu2019ip102}, downloaded from its official source. Following~\cite{venkateswara2025}, we use 82 of the 102 classes. Because~\cite{venkateswara2025} does not publish its class list, we select the 82 classes with the most images, a deterministic choice that gives 72,328 images. Fig.~\ref{fig:samples} shows examples. The images are web photographs of pests on plants, traps and plain backgrounds, at varied scales, often with watermarks or text.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{data_samples.png}
+\caption{Sample training images (resized to $224\times224$) from 12 random classes.}
+\label{fig:samples}
+\end{figure*}
+
+\subsection{Data Preprocessing}
+Images are resized to $224\times224\times3$ RGB and stored once as uint8 arrays, so training is not limited by JPEG decoding on a two-core machine. The 82 classes are re-split stratified into 70\pct{} training and 30\pct{} test, as in~\cite{venkateswara2025}, and 10\pct{} of the training part is held out as a validation set for early stopping and model selection. The test set is used only for final evaluation. Majority classes are capped at 1,000 training images. Minority classes, those with fewer than 500 training images, are topped up to 500 with synthetic images from the autoencoder of Section~\ref{sec:baseline}. Balancing is applied after the split, so no test image influences training. Fig.~\ref{fig:dist} shows the training distribution before and after balancing.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{data_class_distribution.png}
+\caption{Training-set class distribution before (dark) and after (light) autoencoder balancing, classes sorted by number of real images.}
+\label{fig:dist}
+\end{figure}
+
+\subsection{Original-Paper Methodology}
+Venkateswara and Padmanabhan~\cite{venkateswara2025} (i)~localise pests with green-pixel thresholding and GrabCut, removing segments under 500\,px$^2$, and alternatively with a YOLOv3 detector trained on 2,359 hand-labelled images; (ii)~train a six-layer convolutional autoencoder with a 256-dimensional latent space (MSE loss, Adam, learning rate 0.001, 50 epochs, batch 32) and generate images for minority classes, refined by gradient optimisation over VGG19 feature maps; and (iii)~classify with ResNet-152 at $224\times224$, using dropout, batch normalisation and early stopping, in batches of 100. They report 84.95\pct{} test accuracy, 80.10\pct{} precision, 79.30\pct{} recall, 91.91\pct{} training accuracy and 80\pct{} segmentation IoU, against 57.80\pct{} before augmentation.
+
+\subsection{Baseline Model (Reproduction)}\label{sec:baseline}
+\textbf{Autoencoder.} The encoder has five $4\times4$ stride-2 convolutions (32, 64, 128, 256, 256 channels, with batch norm and ReLU) that reduce $224\times224$ to $7\times7$, then a $3\times3$ convolution and a linear layer to a 256-d latent vector. The decoder mirrors it with a sigmoid output. A synthetic image of class $c$ is made by interpolating the latents of two real training images of $c$, adding Gaussian latent noise, decoding, and refining the decoded image for 30 Adam steps so its VGG19 feature maps (conv1\_1--conv5\_1) match one of the source images. The interpolation and the number of steps are our assumptions, since~\cite{venkateswara2025} does not specify them.
+
+\textbf{Classifier.} An ImageNet-pretrained ResNet-50~\cite{he2016resnet} backbone produces a 2,048-d feature, followed by a head of dropout 0.5 $\rightarrow$ linear 2048$\rightarrow$512 $\rightarrow$ batch norm $\rightarrow$ ReLU $\rightarrow$ dropout 0.3 $\rightarrow$ linear 512$\rightarrow$82 (24,600,210 parameters in total). We use ResNet-50, which~\cite{venkateswara2025} also reports, instead of their final ResNet-152 so that all models and the benchmark fit on one free T4 GPU; the code also runs ResNet-152.
+
+\textbf{Segmentation.} We implement the green-threshold + GrabCut procedure and evaluate it against IP102 detection boxes. We do not apply it to classifier inputs, because running GrabCut on about 70,000 images (0.59\,s each) was not feasible on a two-core Colab CPU.
+
+\subsection{Proposed Improvement}\label{sec:improvement}
+The improvement changes how the model is trained and, optionally, how it is deployed, but not its architecture.
+
+\textbf{Environmental augmentation (EnvAug).} With probability 0.8, each training image passes through a random chain of one to three of seven operations: gamma change for low light and glare, contrast and saturation change, Gaussian blur, Gaussian noise, a soft-edged random shadow, a vegetation-background shift (hue change and colour field applied to green pixels), and rotation/scale for viewpoint and pest size. The chain output is mixed with the clean image, AugMix-style~\cite{hendrycks2020augmix}, with a mixing weight $m$ drawn so that at least 35\pct{} of the augmented image is kept, so the pest stays recognisable. Fig.~\ref{fig:envaug} shows each operation.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{a3_env_augment_examples.png}
+\caption{EnvAug operations and a complete EnvAug chain applied to three test images.}
+\label{fig:envaug}
+\end{figure*}
+
+\textbf{Jensen--Shannon consistency loss (JSD).} For each image $x$ with label $y$, the network sees the clean view and two independent EnvAug views, giving softmax outputs $p_0$, $p_1$ and $p_2$. The loss is
+\begin{equation}
+\mathcal{L} = \mathrm{CE}(p_0, y) + \lambda\, \mathrm{JSD}(p_0, p_1, p_2),
+\label{eq:loss}
+\end{equation}
+\begin{equation}
+\mathrm{JSD} = \frac{1}{3}\sum_{i=0}^{2} \mathrm{KL}\!\left(p_i \,\Vert\, M\right), \qquad M = \frac{1}{3}\left(p_0 + p_1 + p_2\right),
+\label{eq:jsd}
+\end{equation}
+with $\lambda = 12$ as in~\cite{hendrycks2020augmix}. The JSD term penalises the model whenever its prediction changes with environmental conditions, so it learns invariance rather than only seeing varied images.
+
+\textbf{Test-time batch-norm adaptation (AdaBN).} At deployment in a new environment, the running mean and variance of every batch-norm layer are re-estimated on unlabeled images from that environment~\cite{li2018adabn,schneider2020}. No weights or labels are used.
+
+\subsection{Evaluation Benchmark: IP102-Env}\label{sec:benchmark}
+IP102 has no labelled field-condition split, so we built IP102-Env from the clean test set, following ImageNet-C~\cite{hendrycks2019benchmarking}. Every shift has three severities and is seeded per image, so all models see identical corrupted images (Table~\ref{tab:shifts}, Fig.~\ref{fig:shifts}). Six shifts share operation types with EnvAug (``seen'', at fixed severities). Five never appear in training (``unseen''), which tests whether the model learned general robustness rather than its own augmentations.
+
+\begin{table}[t]
+\centering
+\caption{IP102-Env shifts and their parameters at severities 1 / 2 / 3.}
+\label{tab:shifts}
+\footnotesize
+\begin{tabular}{@{}L{1.85cm}lL{3.9cm}@{}}
+\toprule
+Shift & Group & Parameter (severity 1 / 2 / 3) \\
+\midrule
+Low light & seen & gamma 1.6 / 2.2 / 3.0; gain 0.75 / 0.60 / 0.45 \\
+Over-exposure & seen & gamma 0.70 / 0.50 / 0.35; gain 1.15 / 1.30 / 1.45 \\
+Low contrast & seen & contrast factor 0.55 / 0.35 / 0.20 \\
+Gaussian blur & seen & $\sigma$ = 1.5 / 2.5 / 3.5 px \\
+Gaussian noise & seen & $\sigma$ = 12 / 22 / 35 grey levels \\
+Shadow & seen & darkening 0.45 / 0.60 / 0.75 \\
+\midrule
+Motion blur & unseen & kernel 9 / 15 / 21 px, random direction \\
+JPEG & unseen & quality 30 / 15 / 7 \\
+Fog & unseen & haze opacity 0.30 / 0.45 / 0.60 \\
+Colour cast & unseen & warm or cool channel gain $\pm$0.15 / 0.28 / 0.42 \\
+Low resolution & unseen & downscale to 40 / 25 / 15\pct{} and back \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{a3_shift_benchmark_examples.png}
+\caption{The 11 IP102-Env shifts at severities 1--3 (asterisk = unseen in training).}
+\label{fig:shifts}
+\end{figure*}
+
+\subsection{Experimental Methodology}
+The comparison is controlled: data, split, balancing, architecture, optimiser, batch size, schedule, early-stopping rule, seed and evaluation code are identical for all models, and only the training augmentation and loss change. To separate the two training changes, we also train an EnvAug-only ablation. AdaBN is evaluated as a separate test-time factor on every trained model, giving five variants: baseline, baseline + AdaBN, EnvAug, EnvAug + JSD (proposed), and EnvAug + JSD + AdaBN. Model selection uses the validation set only, and each model is evaluated once on the test set. Paired clean-test predictions are compared with McNemar's exact test~\cite{mcnemar1947}.
+
+% =====================================================================
+\section{Experimental Setup}
+
+\subsection{Dataset Splits}
+Table~\ref{tab:splits} gives the split sizes. The IP102-Env benchmark uses a stratified subset of 5,000 test images, giving 33 shifted copies (11 shifts $\times$ 3 severities) that every model sees identically. AdaBN statistics are estimated on 2,001 corrupted validation images of the same shift.
+
+\begin{table}[t]
+\centering
+\caption{Dataset splits for the 82 selected classes (images per class: minimum / median / maximum).}
+\label{tab:splits}
+\footnotesize
+\begin{tabular}{@{}L{3.3cm}rl@{}}
+\toprule
+Split & Images & Per class \\
+\midrule
+Training, real (after 1,000 cap) & 36,510 & 142 / 348.5 / 1,000 \\
+Training, synthetic (54 classes) & 11,581 & -- \\
+Training, total & 48,091 & -- \\
+Validation & 5,063 & 16 / 39 / 402 \\
+Test & 21,699 & 68 / 166.5 / 1,722 \\
+IP102-Env test subset & 5,000 & stratified, per condition \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Hardware, Software and Framework}
+All experiments ran on Google Colab with one NVIDIA Tesla T4 GPU (15.6\,GB) and two CPU cores, using Python 3.13.18, PyTorch 2.14.1~\cite{paszke2019pytorch} with CUDA 13.0, torchvision 0.29.1 (ImageNet-pretrained ResNet-50~\cite{he2016resnet,deng2009imagenet} and VGG19~\cite{simonyan2015vgg} weights), OpenCV 4.14.0~\cite{bradski2000opencv}, scikit-learn~\cite{pedregosa2011sklearn}, SciPy and Matplotlib. The original paper used a Colab Tesla P4~\cite{venkateswara2025}. Every step writes checkpoints to Google Drive and resumes after a disconnect.
+
+\subsection{Hyperparameters and Training Settings}
+Table~\ref{tab:config} lists the configuration, shared by every model unless marked.
+
+\begin{table}[t]
+\centering
+\caption{Training configuration.}
+\label{tab:config}
+\footnotesize
+\begin{tabular}{@{}L{1.45cm}L{3.9cm}L{1.9cm}@{}}
+\toprule
+Setting & Value & Source \\
+\midrule
+Input & $224\times224\times3$, ImageNet normalisation, random horizontal flip & \cite{venkateswara2025} \\
+Loss & Cross-entropy (+ 12$\cdot$JSD for the proposed model) & \cite{venkateswara2025}, \cite{hendrycks2020augmix} \\
+Optimiser & Adam; lr 0.001 (head), 0.0001 (backbone) & lr from \cite{venkateswara2025}; rest assumed \\
+Batch size & 100 effective (50 $\times$ 2 accumulation) & \cite{venkateswara2025} \\
+Precision & Mixed (float16 autocast) & to fit 3 views per image \\
+Schedule & ReduceLROnPlateau, factor 0.1, patience 2 & assumption \\
+Epochs & $\leq$ 20; early stopping on validation loss, patience 4 & \cite{venkateswara2025} gives no count \\
+EnvAug & $p$ = 0.8, 1--3 operations, mixing weight $\geq$ 0.35 & ours \\
+Seed & 0 (one run per model) & GPU budget \\
+Auto\-encoder & 50 epochs, batch 32, Adam 0.001, MSE; 30 VGG19 refinement steps & \cite{venkateswara2025}; steps assumed \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Evaluation Metrics}
+On the clean test set we report accuracy, macro-averaged precision, recall and F1 over the 82 classes (the averaging is not stated in~\cite{venkateswara2025}), top-5 accuracy and training accuracy. On IP102-Env we report mean corrupted accuracy (mCA) over seen, unseen and all 33 conditions, macro F1 under shift, and relative robustness, defined as mCA divided by clean accuracy on the same 5,000 images. Segmentation is scored by the intersection-over-union (IoU) between the box around the GrabCut segment and the ground-truth box on 300 IP102 detection images. McNemar's exact test~\cite{mcnemar1947} compares paired predictions of two models on the clean test set.
+
+% =====================================================================
+\section{Results}
+
+All numbers in this section were produced by our own run, except the column marked ``Original paper'' in Table~\ref{tab:repro}, which is copied from~\cite{venkateswara2025}.
+
+\subsection{Reproduction of the Published Baseline}
+Table~\ref{tab:repro} compares our reproduced baseline with the published results. The reproduction is 17.6 points below the paper in test accuracy. Training accuracy (61.8\pct) is below test accuracy because it is measured on all 48,091 training images, including 11,581 synthetic ones that turned out to be blank. The autoencoder's MSE fell from 0.032 to 0.021 over three epochs and then became NaN in epoch 4, an overflow in float16 mixed precision, so every synthetic image decoded to black (Fig.~\ref{fig:synthetic}). Minority classes, which received these images, average 59.8\pct{} F1 against 64.4\pct{} for the other 28 classes, and all five weakest classes are minority classes.
+
+\begin{table}[t]
+\centering
+\caption{Published results of~\cite{venkateswara2025} (ResNet-152) and our reproduction (ResNet-50), clean test set.}
+\label{tab:repro}
+\footnotesize
+\begin{tabular}{@{}L{2.1cm}L{1.5cm}L{1.8cm}r@{}}
+\toprule
+Metric & Original paper~\cite{venkateswara2025} & Our reproduction & Diff.\ (pp) \\
+\midrule
+Test accuracy (\%) & 84.95 & 67.39 & $-17.56$ \\
+Precision (\%) & 80.10 & 62.60 (macro) & $-17.50$ \\
+Recall (\%) & 79.30 & 62.72 (macro) & $-16.58$ \\
+Training accuracy (\%) & 91.91 & 61.82 & $-30.09$ \\
+Segmentation IoU (\%) & 80.00 (YOLOv3) & 61.75 (GrabCut, 300 images) & $-18.25$ \\
+Macro F1 / top-5 (\%) & not reported & 61.36 / 91.00 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{data_synthetic_ae.png}
+\caption{Real (left) and synthetic (right) minority-class training images. The diverged autoencoder produced only black images.}
+\label{fig:synthetic}
+\end{figure}
+
+Fig.~\ref{fig:curves} shows the training curves. The baseline's validation loss was lowest at epoch 3 (1.155) and then rose slightly while validation accuracy kept rising, from 67.3\pct{} to 70.4\pct{} at epoch 7. Early stopping on validation loss therefore kept the epoch-3 weights. The proposed model's validation loss kept falling, so it trained for 20 epochs and kept epoch 16.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{a3_training_curves.png}
+\caption{Training (dashed) and validation (solid) loss and accuracy for the baseline and EnvAug+JSD; vertical lines mark the kept checkpoints.}
+\label{fig:curves}
+\end{figure}
+
+The weakest classes by F1 are \emph{Therioaphis maculata} (9.0\pct), green bug (17.9\pct), bird cherry-oat aphid (29.0\pct), large cutworm (29.8\pct) and rice leaf caterpillar (30.1\pct), all small aphids or look-alike larvae. The strongest are \emph{Pieris canidia} (95.4\pct), mole cricket (92.7\pct), \emph{Oides decempunctata} (90.8\pct), \emph{Papilio xuthus} (89.2\pct) and Limacodidae (88.8\pct), large insects with distinctive shapes or wing patterns. Top-5 accuracy of 91.0\pct{} and the confusion matrix (Fig.~\ref{fig:cm}) show that most errors fall between similar classes. GrabCut boxes reached a mean IoU of 61.7\pct{} (median 65.2\pct), and 75\pct{} of images had IoU $\geq 0.5$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{a2_confusion_matrix.png}
+\caption{Baseline confusion matrix on the test set (row-normalised, 82 classes).}
+\label{fig:cm}
+\end{figure}
+
+\subsection{Baseline versus Improved Model}
+Table~\ref{tab:main} is the main comparison. EnvAug+JSD improved every metric. Mean corrupted accuracy rose by 11.3 points and relative robustness from 0.77 to 0.88. On the clean test set, accuracy rose by 4.35 points. The two models disagree on 3,312 test images: the improved model is right and the baseline wrong on 2,128, and the reverse on 1,184 (McNemar $p = 3.7\times10^{-61}$). Per-class F1 rose for 72 of 82 classes (median $+4.0$ points) and fell for 9 (Fig.~\ref{fig:f1delta}), most for large cutworm ($-18.4$).
+
+\begin{table}[t]
+\centering
+\caption{Baseline versus improved model. Clean metrics use the full test set (21,699 images); mCA and relative robustness use the 5,000-image IP102-Env subset.}
+\label{tab:main}
+\footnotesize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Metric & Baseline & EnvAug+JSD & Change \\
+\midrule
+Accuracy (\%) & 67.39 & \textbf{71.74} & $+4.35$ \\
+Macro precision (\%) & 62.60 & \textbf{67.81} & $+5.22$ \\
+Macro recall (\%) & 62.72 & \textbf{65.98} & $+3.26$ \\
+Macro F1 (\%) & 61.36 & \textbf{65.78} & $+4.42$ \\
+Top-5 accuracy (\%) & 91.00 & \textbf{92.29} & $+1.29$ \\
+\midrule
+mCA, seen shifts (\%) & 55.84 & \textbf{68.30} & $+12.46$ \\
+mCA, unseen shifts (\%) & 47.77 & \textbf{57.75} & $+9.98$ \\
+mCA, all shifts (\%) & 52.17 & \textbf{63.51} & $+11.33$ \\
+Macro F1 under shift (\%) & 46.42 & \textbf{57.56} & $+11.14$ \\
+Relative robustness & 0.767 & \textbf{0.883} & $+0.116$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablation and Test-Time Adaptation}
+Table~\ref{tab:ablation} separates the contributions. EnvAug alone raised mCA by 7.1 points; adding the JSD loss raised it by a further 4.3. AdaBN barely changed the baseline's mCA ($+0.2$) and lowered the proposed model's ($-2.2$), while costing 2.5--3.0 points of clean accuracy for every model. It helped only on unseen shifts ($+0.8$ for the proposed model).
+
+\begin{table*}[t]
+\centering
+\caption{Ablation on the IP102-Env subset ($n$ = 5,000; clean accuracy on the same images). Best value per column in bold.}
+\label{tab:ablation}
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Model & Clean acc.\ (\%) & mCA seen (\%) & mCA unseen (\%) & mCA all (\%) & Relative robustness \\
+\midrule
+Baseline & 68.06 & 55.84 & 47.77 & 52.17 & 0.767 \\
+Baseline + AdaBN & 65.10 & 54.92 & 49.40 & 52.41 & 0.805 \\
+EnvAug & 70.06 & 63.97 & 53.59 & 59.25 & 0.846 \\
+EnvAug + JSD (proposed) & \textbf{71.96} & \textbf{68.30} & 57.75 & \textbf{63.51} & 0.883 \\
+EnvAug + JSD + AdaBN & 69.42 & 63.71 & \textbf{58.55} & 61.36 & \textbf{0.884} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Accuracy per Shift and Severity}
+Table~\ref{tab:pershift} and Fig.~\ref{fig:byshift} break mCA down by shift. The proposed model improved all 11 shifts. The largest gains were on Gaussian blur ($+22.9$ points), Gaussian noise ($+17.1$), low resolution ($+14.4$) and JPEG ($+13.8$). The smallest were on shadow ($+5.1$), colour cast ($+5.7$) and fog ($+6.1$), which the baseline already handled well. Motion blur, held out of training, stayed hardest at 39.9\pct. AdaBN's only clear gain was on motion blur, 39.9 $\rightarrow$ 47.1\pct. Fig.~\ref{fig:severity} shows that the gap widens with severity: at severity 3, seen-shift accuracy rose from 46.6\pct{} to 64.6\pct{} and unseen from 38.3\pct{} to 48.1\pct.
+
+\begin{table*}[t]
+\centering
+\caption{Accuracy per shift (\%), mean of three severities. Best value per row in bold.}
+\label{tab:pershift}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Shift & Group & Baseline & Baseline + AdaBN & EnvAug & EnvAug + JSD & EnvAug + JSD + AdaBN \\
+\midrule
+Low light & seen & 62.86 & 61.06 & 67.60 & \textbf{70.22} & 67.41 \\
+Over-exposure & seen & 52.88 & 51.62 & 59.67 & \textbf{64.52} & 58.91 \\
+Low contrast & seen & 60.05 & 60.54 & 67.31 & \textbf{70.67} & 68.05 \\
+Gaussian blur & seen & 41.11 & 41.37 & 56.11 & \textbf{64.03} & 57.24 \\
+Gaussian noise & seen & 51.53 & 51.61 & 64.13 & \textbf{68.65} & 61.85 \\
+Shadow & seen & 66.63 & 63.32 & 68.99 & \textbf{71.71} & 68.77 \\
+\midrule
+Motion blur & unseen & 29.93 & 36.37 & 38.30 & 39.86 & \textbf{47.07} \\
+JPEG & unseen & 41.30 & 45.41 & 48.53 & 55.06 & \textbf{57.13} \\
+Fog & unseen & 65.42 & 64.39 & 69.05 & \textbf{71.55} & 69.41 \\
+Colour cast & unseen & 63.76 & 61.57 & 66.41 & \textbf{69.48} & 67.31 \\
+Low resolution & unseen & 38.45 & 39.25 & 45.69 & \textbf{52.82} & 51.82 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{a3_accuracy_by_shift.png}
+\caption{IP102-Env accuracy per shift type (mean of three severities) for the baseline, EnvAug and EnvAug+JSD. Shifts right of the dotted line are unseen in training.}
+\label{fig:byshift}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{a3_accuracy_vs_severity.png}
+\caption{Accuracy versus severity for seen and unseen shifts, with and without AdaBN.}
+\label{fig:severity}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{a3_per_class_f1_delta.png}
+\caption{Per-class F1 change on the clean test set, EnvAug+JSD minus baseline (72 classes up, 9 down).}
+\label{fig:f1delta}
+\end{figure*}
+
+\subsection{Computational Cost}
+Table~\ref{tab:cost} gives the training cost. The autoencoder took a further 11.3 minutes to train and 59.4 minutes to generate the synthetic images.
+
+\begin{table}[t]
+\centering
+\caption{Training cost on one Tesla T4.}
+\label{tab:cost}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Model & \shortstack{Time/\\epoch (s)} & Epochs & \shortstack{Total\\(min)} & \shortstack{Peak\\mem.\ (GB)} & \shortstack{Inference\\(ms/img)} \\
+\midrule
+Baseline & 154 & 7 & 17.9 & 2.74 & 1.5 \\
+EnvAug & 267 & 10 & 44.4 & 2.84 & 1.8 \\
+EnvAug+JSD & 517 & 20 & 172.3 & 7.29 & 1.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Discussion}
+
+\subsection{Reproducibility of the Baseline (RQ1)}
+The full pipeline of~\cite{venkateswara2025} was implemented and run end to end, but accuracy fell 17.6 points short. We attribute the gap, largest first, to: (1)~the blank synthetic images, which made 24\pct{} of the training set uninformative and taught 54 classes a shared black input; (2)~early stopping on validation loss, which kept a checkpoint about three points below the best validation accuracy reached; (3)~ResNet-50 instead of ResNet-152; (4)~balancing after the split, which avoids the test leakage that pre-split augmentation would allow and that~\cite{venkateswara2025} does not rule out; and (5)~a different 82-class list. Several details of~\cite{venkateswara2025} were unspecified: the class list, the classifier optimiser and epoch count, the placement of dropout and batch norm, the augmentation procedure, and whether balancing preceded the split. Its text also alternates between ResNet-50 and ResNet-152 and between $224\times224$ and $227\times227$ inputs. These ambiguities limit how exactly any reproduction can match it.
+
+\subsection{Did the Improvement Achieve Its Objective? (RQ2--RQ4)}
+The baseline lost 15.9 points of accuracy under environmental shift on average, and up to 38 points under motion blur, which confirms the weakness identified as the research gap (RQ2). We test the three hypotheses set in our proposal.
+
+\textbf{H1 -- EnvAug+JSD raises mCA, including on unseen shifts: supported.} mCA rose by 11.3 points, with $+12.5$ on seen and $+10.0$ on unseen shifts, and every one of the 11 shifts improved. The smaller gain on unseen shifts is expected, since seen shifts share operation types with the training augmentation, but a ten-point gain on conditions never seen in training shows that the model learned more general invariance (RQ3).
+
+\textbf{H2 -- clean accuracy changes by at most one point: not supported as stated.} Clean accuracy rose by 4.35 points, a statistically significant change. However, the baseline kept its epoch-3 weights while the improved model trained to epoch 16, and the baseline's own validation accuracy reached 70.4\pct{} by epoch 7. The clean gain is therefore confounded with training length. The safe conclusion is that EnvAug+JSD did not reduce clean accuracy; its exact clean effect needs the controlled re-run.
+
+\textbf{H3 -- AdaBN adds a further gain: not supported.} AdaBN lowered clean accuracy by 2.5--3 points and lowered the proposed model's mCA by 2.2 points, helping only on motion blur and JPEG (RQ4). We see two likely reasons. First, the 2,001 adaptation images are spread over 82 classes. Second, the classification head's batch-norm layer is also re-estimated, which shifts class-dependent statistics. AdaBN gains reported on ImageNet-C~\cite{schneider2020} used larger adaptation sets; on a fine-grained task with many classes, adapting only the backbone or using Tent~\cite{wang2021tent} may work better.
+
+\textbf{Is the robustness gain only a training-length effect?} Two observations argue against it. Relative robustness, which divides out clean accuracy, rose from 0.77 to 0.88, and the EnvAug-only model, trained for 10 epochs rather than 20, already reached 0.85. The size of the per-shift gains also follows the augmentation design: they are largest for blur, noise and low resolution, which destroy the texture cues the baseline relies on.
+
+\subsection{Performance Trade-offs}
+The consistency loss triples the forward and backward passes, so training time per epoch rose $3.4\times$ (154 $\rightarrow$ 517\,s) and peak GPU memory $2.7\times$ (2.74 $\rightarrow$ 7.29\,GB). Inference cost and the parameter count (24.6\,M) are unchanged, which matters for deployment on phones or edge devices in the field. EnvAug itself costs about 1.2\,ms per image on one CPU core. AdaBN needs one forward pass over a few thousand unlabeled images per new environment, but in our setting it did not pay off.
+
+\subsection{Limitations}
+\begin{itemize}
+\item \textbf{Two implementation defects affected the run:} the autoencoder diverged, and early stopping used validation loss. Both apply equally to every model, so the comparison is internally consistent, but absolute accuracies are lower than a correct run would give. Both are fixed in the released code.
+\item \textbf{IP102-Env is a synthetic proxy.} Real field images can combine several shifts, include occlusion and clutter, and show pests at very different scales.
+\item \textbf{One seed per model,} so seed-to-seed variance is not measured; differences of about one point should be treated as inconclusive.
+\item \textbf{The JSD weight and augmentation strengths were taken from~\cite{hendrycks2020augmix} and our design, not tuned,} to avoid test-set tuning within the compute budget.
+\item \textbf{ResNet-50 replaced ResNet-152,} and segmentation was evaluated but not applied to classifier inputs.
+\item \textbf{IP102 itself contains label noise and images without a visible pest,} which caps attainable accuracy for any method~\cite{peng2023hqip102}.
+\end{itemize}
+
+\subsection{Challenges Encountered}
+The main constraint was compute: about six T4 hours on free Colab sessions that disconnect. We addressed it with a resized uint8 image cache, mixed precision, gradient accumulation and resumable checkpoints for every step. Making the corrupted test images identical for every model required per-image seeding. The autoencoder's float16 overflow was silent: the run finished, and the problem only became visible in the synthetic-image figure and a training accuracy below test accuracy. This shows why qualitative checks of intermediate outputs matter in a reproduction.
+
+\subsection{Implications}
+For practitioners, consistency training is a cheap, architecture-free way to make an existing pest classifier more robust to field conditions, with no inference cost. For researchers, the results show that clean IP102 accuracy says little about field accuracy: a model can gain more than ten points of robustness with little or no change in clean accuracy. Pest-recognition papers should therefore report accuracy under controlled environmental shift alongside clean accuracy.
+
+% =====================================================================
+\section{Conclusion and Future Work}
+This project studied whether insect pest classifiers trained on IP102 stay accurate under the environmental conditions of field photography. We reproduced the segmentation, autoencoder-balancing and ResNet pipeline of~\cite{venkateswara2025} and built IP102-Env, a seeded benchmark of 11 environmental shifts. We then improved the baseline with environmental augmentation, a Jensen--Shannon consistency loss and test-time batch-norm adaptation, without changing the architecture.
+
+The reproduction reached 67.4\pct{} test accuracy against the published 84.95\pct. Most of the gap is explained by two defects in our own run (a diverged autoencoder and early stopping on validation loss), now fixed, and by unpublished details of the original method. The baseline lost 15.9 points under environmental shift. EnvAug+JSD raised mean corrupted accuracy from 52.2\pct{} to 63.5\pct{} and relative robustness from 0.77 to 0.88. It improved all 11 shifts, including five never seen in training, at $3.4\times$ the training cost and no extra inference cost. Test-time AdaBN did not help overall.
+
+The contributions are an open, documented re-implementation of~\cite{venkateswara2025}, the IP102-Env benchmark, an architecture-free robustness method with an ablation of its parts, and an honest analysis of what limited the reproduction. The main limitations are the two run defects, a single seed, a synthetic rather than real field benchmark, and the smaller ResNet-50 backbone.
+
+\textbf{Future work.} (1)~Re-run all models with the fixed autoencoder and accuracy-based early stopping, with at least three seeds, to measure the clean-accuracy effect without the confound. (2)~Train the ResNet-152 configuration for a direct comparison with~\cite{venkateswara2025}. (3)~Test on genuinely field-captured pest photographs and on IP102(CBSS)~\cite{kim2023roivit}, and combine several shifts at once. (4)~Replace AdaBN with backbone-only adaptation or Tent~\cite{wang2021tent}. (5)~Evaluate lightweight backbones for on-device use, and diffusion-based instead of autoencoder synthesis for minority classes.
+
+% =====================================================================
+\section*{Acknowledgements and Disclosures}
+\textbf{Acknowledgements.} The author thanks Ma'am Nabeela for supervising the project. IP102 is provided by Wu \emph{et al.}~\cite{wu2019ip102} for academic use. The ImageNet-pretrained ResNet-50 and VGG19 weights come from torchvision~\cite{paszke2019pytorch,deng2009imagenet}. The work uses PyTorch~\cite{paszke2019pytorch}, OpenCV~\cite{bradski2000opencv}, scikit-learn~\cite{pedregosa2011sklearn}, SciPy and Matplotlib.
+
+\textbf{Data and code availability.} All code, configurations, the Colab notebook, the result tables, run summaries and figures are available at \url{https://github.com/tayyabkamrankhan/deeplearningproj}. IP102 is available from \url{https://github.com/xpwu95/IP102}.
+
+\textbf{AI-assistance disclosure.} In line with the course's academic-integrity requirements, the author discloses that Claude, an AI assistant made by Anthropic, was used to write the experiment code and to draft this manuscript, its tables and the presentation. The literature in Section~II was checked against the original sources. All experiments were run by the author on Google Colab, and every reported result comes from those runs. No result was invented or edited by hand. The author reviewed the work and takes responsibility for its content.
+
+% =====================================================================
+\begin{thebibliography}{21}
+
+\bibitem{venkateswara2025}
+S.~M. Venkateswara and J.~Padmanabhan, ``Deep learning based agricultural pest monitoring and classification,'' \emph{Sci. Rep.}, vol.~15, Art. no.~8684, 2025, doi: 10.1038/s41598-025-92659-5.
+
+\bibitem{wu2019ip102}
+X.~Wu, C.~Zhan, Y.-K. Lai, M.-M. Cheng, and J.~Yang, ``IP102: A large-scale benchmark dataset for insect pest recognition,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2019, pp.~8787--8796, doi: 10.1109/CVPR.2019.00899.
+
+\bibitem{nanni2020}
+L.~Nanni, G.~Maguolo, and F.~Pancino, ``Insect pest image detection and recognition based on bio-inspired methods,'' \emph{Ecol. Inform.}, vol.~57, Art. no.~101089, 2020.
+
+\bibitem{ayan2020}
+E.~Ayan, H.~Erbay, and F.~Var\c{c}{\i}n, ``Crop pest classification with a genetic algorithm-based weighted ensemble of deep convolutional neural networks,'' \emph{Comput. Electron. Agric.}, vol.~179, Art. no.~105809, 2020.
+
+\bibitem{kim2023roivit}
+G.-E. Kim and C.-H. Son, ``ROI-aware multiscale cross-attention vision transformer for pest image identification,'' arXiv:2312.16914, 2023.
+
+\bibitem{wang2025swin}
+X.~Wang, Z.~Xiao, and Z.~Deng, ``Swin attention augmented residual network: A fine-grained pest image recognition method,'' \emph{Front. Plant Sci.}, vol.~16, Art. no.~1619551, 2025, doi: 10.3389/fpls.2025.1619551.
+
+\bibitem{hendrycks2019benchmarking}
+D.~Hendrycks and T.~Dietterich, ``Benchmarking neural network robustness to common corruptions and perturbations,'' in \emph{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2019.
+
+\bibitem{hendrycks2020augmix}
+D.~Hendrycks, N.~Mu, E.~D. Cubuk, B.~Zoph, J.~Gilmer, and B.~Lakshminarayanan, ``AugMix: A simple data processing method to improve robustness and uncertainty,'' in \emph{Proc. ICLR}, 2020.
+
+\bibitem{li2018adabn}
+Y.~Li, N.~Wang, J.~Shi, X.~Hou, and J.~Liu, ``Adaptive batch normalization for practical domain adaptation,'' \emph{Pattern Recognit.}, vol.~80, pp.~109--117, 2018.
+
+\bibitem{schneider2020}
+S.~Schneider, E.~Rusak, L.~Eck, O.~Bringmann, W.~Brendel, and M.~Bethge, ``Improving robustness against common corruptions by covariate shift adaptation,'' in \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~33, 2020.
+
+\bibitem{wang2021tent}
+D.~Wang, E.~Shelhamer, S.~Liu, B.~Olshausen, and T.~Darrell, ``Tent: Fully test-time adaptation by entropy minimization,'' in \emph{Proc. ICLR}, 2021.
+
+\bibitem{he2016resnet}
+K.~He, X.~Zhang, S.~Ren, and J.~Sun, ``Deep residual learning for image recognition,'' in \emph{Proc. IEEE CVPR}, 2016, pp.~770--778.
+
+\bibitem{simonyan2015vgg}
+K.~Simonyan and A.~Zisserman, ``Very deep convolutional networks for large-scale image recognition,'' in \emph{Proc. ICLR}, 2015.
+
+\bibitem{rother2004grabcut}
+C.~Rother, V.~Kolmogorov, and A.~Blake, ```GrabCut': Interactive foreground extraction using iterated graph cuts,'' \emph{ACM Trans. Graph.}, vol.~23, no.~3, pp.~309--314, 2004.
+
+\bibitem{redmon2018yolov3}
+J.~Redmon and A.~Farhadi, ``YOLOv3: An incremental improvement,'' arXiv:1804.02767, 2018.
+
+\bibitem{paszke2019pytorch}
+A.~Paszke \emph{et al.}, ``PyTorch: An imperative style, high-performance deep learning library,'' in \emph{Adv. NeurIPS}, vol.~32, 2019.
+
+\bibitem{mcnemar1947}
+Q.~McNemar, ``Note on the sampling error of the difference between correlated proportions or percentages,'' \emph{Psychometrika}, vol.~12, no.~2, pp.~153--157, 1947.
+
+\bibitem{deng2009imagenet}
+J.~Deng, W.~Dong, R.~Socher, L.-J. Li, K.~Li, and L.~Fei-Fei, ``ImageNet: A large-scale hierarchical image database,'' in \emph{Proc. IEEE CVPR}, 2009, pp.~248--255.
+
+\bibitem{peng2023hqip102}
+H.~Peng \emph{et al.}, ``Crop pest image classification based on improved densely connected convolutional network,'' \emph{Front. Plant Sci.}, vol.~14, Art. no.~1133060, 2023, doi: 10.3389/fpls.2023.1133060.
+
+\bibitem{bradski2000opencv}
+G.~Bradski, ``The OpenCV library,'' \emph{Dr. Dobb's J. Softw. Tools}, 2000.
+
+\bibitem{pedregosa2011sklearn}
+F.~Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol.~12, pp.~2825--2830, 2011.
+
+\end{thebibliography}
+
+\end{document}
